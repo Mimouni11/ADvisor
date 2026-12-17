@@ -25,7 +25,7 @@ Size: S (half day) · M (1–2 days) · L (3+ days)
 
 | ID | Task | Size | Depends on | Status |
 |----|------|------|------------|--------|
-| T-01 | Count active EASA ADs for ATR 72 and A320 family; record how they're published (PDF/HTML, bulk export?) and sample 3 to confirm the structure is parseable | S | — | **done (ATR), wip (A320)** |
+| T-01 | Count active EASA ADs for ATR 72 and A320 family; record how they're published (PDF/HTML, bulk export?) and sample 3 to confirm the structure is parseable | S | — | **done** |
 | ~~T-02~~ | ~~Audit the deliverable-1 retrieval code~~ — **dropped**: there is no first deliverable. Retrieval is built from scratch; see the note above | — | — | dropped |
 
 **T-01 done when:** a number per type is written into this file, plus a decision on how the corpus is fetched (scripted vs manual download).
@@ -37,23 +37,40 @@ and no bulk export. Search is a POST form (`fi_keyword`, `fi_adclass[]`, paging 
 `page`); records live at `/ad/{number}`, PDFs at `/blob/{file}.pdf/{label}`. Scripted in
 `scripts/fetch_easa_ads.py` — the search POST is slow (~60s), so search pages are cached.
 
-**ATR 72:** 132 publications matched (AD + EAD, active and superseded) → 147 PDFs, 53 MB,
-zero download failures. Some ADs ship an EN and an FR PDF, hence 147 > 132.
+**Counts** (AD + EAD classes, active and superseded, keyword search). Some ADs ship an EN
+and an FR PDF, so attachments exceed unique ADs:
 
-**A320:** download in progress.
+| | ATR 72 | A320 |
+|---|---|---|
+| Unique ADs matched | 132 | 849 |
+| PDFs downloaded | 147 | 1,109 |
+| Size | 53 MB | 322 MB |
+| Download failures | 0 | 0 |
 
-**Parseability (147 ATR files, pypdf):** every file yields real text — no scans, no OCR
-needed. Standard fields by document family:
+**Document families.** The keyword search returns more than EASA-format ADs:
 
-| Family | Files | `Applicability` present |
-|--------|-------|-------------------------|
-| EASA `YYYY-NNNN` | 110 | **110/110** |
-| Legacy French DGAC `F-` | 28 | 6/28 |
-| US / CF / G (foreign, EASA-adopted) | 9 | 8/9 |
+| Family | ATR 72 (files) | A320 (files) |
+|--------|----------------|--------------|
+| EASA `YYYY-NNNN` | 110 | 556 (**552 unique ADs**) |
+| Legacy French DGAC `F-` / `UF-` | 28 | 501 (EN+FR pairs, ~250 documents) |
+| US FAA, adopted | 5 | 42 |
+| Canada TCCA `CF-` | 2 | 6 |
+| UK CAA / other `G-` | 2 | 4 |
 
-**Decision:** ingest the EASA-format ADs only; the ingestion filter skips the 28 pre-EASA
-`F-` documents (1990s French-language, different structure, would need a second parser;
-out of scope per the design doc, which says *EASA* ADs). Files stay on disk.
+**Parseability (pypdf).** Every file yields real text — no scans, no OCR needed.
+`Applicability` is present in 110/110 ATR EASA files and in 249/250 sampled A320 EASA
+files. In the legacy `F-` set it appears in only 6/28 (ATR): different era, different
+structure, often French.
+
+**Decision:** ingest the EASA-format ADs only — **662 ADs (110 ATR + 552 A320)**. The
+ingestion filter skips the pre-EASA `F-` documents: they would need a second parser, and
+the design doc scopes the corpus to *EASA* ADs. All files stay on disk.
+
+**Consequence for later phases.** The corpus is split ~5:1 in favour of the A320. An
+unweighted index will surface A320 passages far more often — exactly the retrieval trap
+the design doc describes — so the type filter from `get_aircraft` (T-25) is what prevents
+it, and T-26 measures whether it works. The test set should stay roughly even across the
+two types rather than following the corpus ratio, or ATR failures hide in a small sample.
 
 Supersession status is often visible in the EASA filename
 (`easa_ad_2006_0219_R2_superseded.pdf`) — a cheap first signal for T-21, to be confirmed
