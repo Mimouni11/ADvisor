@@ -31,6 +31,7 @@ import argparse
 import csv
 import hashlib
 import html
+import http.client
 import json
 import re
 import sys
@@ -106,7 +107,10 @@ class Fetcher:
                 if exc.code < 500 or attempt == self.retries:
                     return exc.code, b""
                 last_err = exc
-            except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            except (urllib.error.URLError, TimeoutError, OSError,
+                    http.client.HTTPException) as exc:
+                # http.client.IncompleteRead is an HTTPException, not an OSError:
+                # the server closed the connection mid-body. Retrying is the fix.
                 if attempt == self.retries:
                     raise FetchError(
                         f"{type(exc).__name__} after {self.timeout}s on {url}"
@@ -323,6 +327,20 @@ def main() -> int:
     if not args.dry_run:
         args.out.mkdir(parents=True, exist_ok=True)
 
+    # The manifest is appended row by row and flushed, so an interrupt or a crash
+    # keeps the provenance of everything downloaded so far.
+    manifest = args.out / "manifest.csv"
+    manifest_fh = manifest.open("a", newline="", encoding="utf-8")
+    writer = csv.DictWriter(
+        manifest_fh, fieldnames=[f.name for f in Row.__dataclass_fields__.values()])
+    if manifest.stat().st_size == 0:
+        writer.writeheader()
+
+    def record(row: Row) -> None:
+        rows.append(row)
+        writer.writerow(row.__dict__)
+        manifest_fh.flush()
+
     rows: list[Row] = []
     for i, record_url in enumerate(records, 1):
         ad_number = record_url.rstrip("/").split("/")[-1]
@@ -332,13 +350,13 @@ def main() -> int:
             status, raw = fetcher.open(record_url)
         except FetchError as exc:
             row_base.note = f"record page unreachable: {exc}"
-            rows.append(row_base)
+            record(row_base)
             print(f"  [{i}/{len(records)}] {ad_number}: {exc}", file=sys.stderr)
             continue
         if status != 200:
             row_base.http_status = str(status)
             row_base.note = "record page failed"
-            rows.append(row_base)
+            record(row_base)
             print(f"  [{i}/{len(records)}] {ad_number}: record HTTP {status}", file=sys.stderr)
             continue
 
@@ -347,7 +365,7 @@ def main() -> int:
         if not links:
             row_base.http_status = "200"
             row_base.note = "no attachment link on record page"
-            rows.append(row_base)
+            record(row_base)
             if verbose:
                 print(f"  [{i}/{len(records)}] {ad_number}: no attachment")
             continue
@@ -360,7 +378,7 @@ def main() -> int:
 
             if args.dry_run:
                 row.note = "dry-run"
-                rows.append(row)
+                record(row)
                 print(f"  [{i}/{len(records)}] would GET {url} -> {dest}")
                 continue
 
@@ -371,7 +389,7 @@ def main() -> int:
                 row.retrieved_at = datetime.fromtimestamp(
                     dest.stat().st_mtime, tz=timezone.utc).isoformat()
                 row.note = "already present"
-                rows.append(row)
+                record(row)
                 if verbose:
                     print(f"  [{i}/{len(records)}] {name}: cached")
                 continue
@@ -380,7 +398,7 @@ def main() -> int:
                 status, blob = fetcher.open(url)
             except FetchError as exc:
                 row.note = f"download unreachable: {exc}"
-                rows.append(row)
+                record(row)
                 print(f"  [{i}/{len(records)}] {name}: {exc}", file=sys.stderr)
                 continue
             row.http_status = str(status)
@@ -395,21 +413,14 @@ def main() -> int:
             else:
                 row.note = "download failed"
                 print(f"  [{i}/{len(records)}] {name}: HTTP {status}", file=sys.stderr)
-            rows.append(row)
+            record(row)
 
     if args.dry_run:
         print(f"\ndry run: {len(rows)} attachments across {len(records)} records, "
               f"nothing written")
         return 0
 
-    manifest = args.out / "manifest.csv"
-    write_header = not manifest.exists()
-    with manifest.open("a", newline="", encoding="utf-8") as fh:
-        writer = csv.DictWriter(fh, fieldnames=[f.name for f in Row.__dataclass_fields__.values()])
-        if write_header:
-            writer.writeheader()
-        for row in rows:
-            writer.writerow(row.__dict__)
+    manifest_fh.close()
 
     run_log = args.out / "fetch_runs.jsonl"
     with run_log.open("a", encoding="utf-8") as fh:
