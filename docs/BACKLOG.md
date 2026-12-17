@@ -82,16 +82,56 @@ against the document text.
 
 | ID | Task | Size | Depends on | Status |
 |----|------|------|------------|--------|
-| T-10 | AD fetch script → `data/raw/ad/{atr72,a320}`, active and superseded, with source URL and retrieval date per file | M | T-01 | todo |
-| T-11 | Collect SBs where public; for the rest, extract SB text quoted inside ADs | M | T-10 | todo |
-| T-12 | Write short synthetic SBs for gaps, each labelled synthetic in its metadata | S | T-11 | todo |
-| T-13 | Write the internal maintenance policy: planning buffer, deferral rules, escalation, procedure codes → `data/policy/` | M | — | todo |
-| T-14 | Design the fleet schema (tail, type, serial, FH, cycles, installed engines/propellers with serials, SBs embodied, last inspections) | S | — | todo |
-| T-15 | Generate the ~10-aircraft synthetic fleet into SQLite — serials chosen so some aircraft fall inside AD applicability ranges and some outside | M | T-14, T-10 | todo |
+| T-10 | AD fetch script → `data/raw/ad/{atr72,a320}`, active and superseded, with source URL and retrieval date per file | M | T-01 | **done** |
+| T-11 | Extract SB references and quoted text from the ADs → `data/raw/sb/` inventory, contexts, gaps, shortlist | M | T-10 | **done** |
+| ~~T-12~~ | ~~Write short synthetic SBs for gaps~~ — **dropped**: the ADs describe enough SBs to cover every query type without inventing documents. See the T-11 findings below | — | — | dropped |
+| T-13 | Write the internal maintenance policy: planning buffer, deferral rules, escalation, procedure codes → `data/policy/` | M | — | **done** |
+| T-14 | Design the fleet schema (tail, model, MSN, FH, cycles, installed engines/propellers with serials, mods and SBs embodied, compliance records) — JSON, not SQLite | S | — | **done** |
+| T-15 | Generate the ~10-aircraft synthetic fleet as JSON — MSNs chosen so some aircraft fall inside AD applicability ranges and some outside | M | T-14, T-10 | **next** |
 
 **Note on T-15:** the fleet must be built *after* the ADs exist. The no-answer test queries
 depend on a tail number whose serial sits outside a real AD's range — that can't be invented
 before the AD is in hand.
+
+### T-11 findings (2026-12-17)
+
+Service Bulletins are proprietary and cannot be downloaded. `scripts/extract_sb_references.py`
+mines what the ADs themselves say about them, over the 660 EASA-format ADs.
+
+| | |
+|---|---|
+| Distinct SB references | 1,004 |
+| Airframe SBs | 778 |
+| Component / vendor SBs | 226 |
+| Airframe SBs tied to an exemption clause | 150 |
+
+Family split of the airframe SBs: **620 A320 against 66 ATR 72** (plus 53 ATR 42, 14 other
+Airbus). Among the exemption-bearing ones it is worse: 121 A320 to 15 ATR 72.
+
+Outputs in `data/raw/sb/`: `sb_inventory.csv`, `sb_contexts.jsonl` (every citation with its
+surrounding text — the material SB chunks are built from), `sb_gaps.csv` (SBs the ADs name
+but never describe), `sb_shortlist.csv` (ranked candidates with the quoted text inline).
+
+**Decision: no synthetic SBs. T-12 is dropped.** Writing stand-in documents is unnecessary
+because each query type can be served by a real SB in the corpus, chosen by what the ADs
+already say about it:
+
+| Query type | SB source | Why |
+|---|---|---|
+| Exact reference (T-54) | **Described** SBs — shortlist ranks 14–25 | The AD states what the SB instructs, so "what does SB X require?" has a real, citable answer |
+| Sequential composite (T-52) | **Exemption-only** SBs — shortlist ranks 1–13 | Applicability turns on embodiment; the AD text carries that logic, and no SB document is needed to answer it |
+| No answer (T-53) | 1–2 **gap** SBs (`sb_gaps.csv`) | The corpus names the SB but never describes it, so "what does SB X require?" must be answered "the corpus does not say" — a genuine, honest no-answer case rather than a contrived one |
+
+This also removes a weakness in the design doc's plan: a synthetic SB written by the same
+person who writes the test queries makes the answer true by construction. Real quoted text
+does not.
+
+**Exact-reference candidates also include the natural A320 near-identical pairs**, despite
+the ATR-first preference, because they are the retrieval trap the design doc describes and
+they occur in the corpus rather than being manufactured:
+
+- `A320-57-1186` vs `A320-57-1187` — consecutive numbers, same ATA chapter
+- `A320-25-1557` vs `A320-25A1555` — alert bulletin vs normal, one character apart
 
 ---
 
@@ -154,9 +194,9 @@ run in parallel with corpus collection while Phase 1 is blocked.
 |----|------|------|------------|--------|
 | T-50 | Annotation format: type, expected answer, expected sources, expected tool sequence, numeric tolerance | S | — | todo |
 | T-51 | 16 one-tool queries | M | T-15, T-10 | todo |
-| T-52 | 10 sequential composite queries | M | T-15, T-10 | todo |
-| T-53 | 6 no-answer queries (non-applicable AD, unknown code, aircraft not in fleet) | S | T-15 | todo |
-| T-54 | 6 exact-reference queries (near-identical numbers, R1 vs R2) | S | T-10 | todo |
+| T-52 | 10 sequential composite queries — built on **exemption-only SBs** (shortlist ranks 1–13); applicability comes from the AD text | M | T-15, T-11 | todo |
+| T-53 | 6 no-answer queries — non-applicable AD, aircraft not in fleet, plus **1–2 gap SBs** from `sb_gaps.csv` ("what does SB X require?" → the corpus does not say) | S | T-15, T-11 | todo |
+| T-54 | 6 exact-reference queries — **described SBs** (shortlist ranks 14–25), the A320 near-identical pairs (`A320-57-1186`/`1187`, `A320-25-1557`/`25A1555`), and AD revisions R1 vs R2 | S | T-11 | todo |
 | T-55 | 6 parallel composite queries | S | T-13, T-15 | todo |
 | T-56 | 4 no-tool + 4 out-of-scope queries | S | — | todo |
 
@@ -214,7 +254,8 @@ same argument and should be done either way.
 
 | Risk | Mitigation | Owned by task |
 |------|------------|---------------|
-| SBs are proprietary | Use SB text quoted in ADs; write labelled synthetic SBs | T-11, T-12 |
+| ~~SBs are proprietary~~ | **Resolved.** The ADs quote enough: 778 airframe SBs referenced, 150 with exemption clauses. No synthetic SBs needed, so no risk of an answer being true by construction | T-11 (done) |
+| ATR 72 under-represented in the corpus (66 SBs vs 620 A320; 110 ADs vs 552) | Test set kept even across types rather than following the corpus ratio; ATR prioritised when choosing SB candidates | Phase 5, T-25 |
 | Language mix (EN docs, FR questions) | Tested at gate 2; else questions stay in English | T-62 |
 | Small samples per type → wide margins | Reported honestly; paraphrases if time allows | T-75, Phase 5 note |
 | ~~Deliverable-1 engine fit~~ | No longer applies: no first deliverable exists, so nothing is inherited or re-indexed | — |
@@ -222,7 +263,16 @@ same argument and should be done either way.
 
 ---
 
-## Suggested first sprint
+## Where this stands
 
-T-01 (A320 half), T-13, T-14, T-33, T-50 — the remaining spike work, plus the tasks that
-depend on nothing and can start while the corpus is still downloading.
+**Phase 1 is complete except T-15.** Done: T-01, T-10 (662 EASA-format ADs), T-11 (SB
+inventory), T-13 (policy), T-14 (fleet schema). Dropped: T-02, T-12.
+
+**Next:** T-15, the synthetic fleet — now fully unblocked, and the last thing standing
+between the corpus and Phase 2. Its MSNs must be chosen against real applicability
+clauses: `2010-0063-E` names MSN 886, 897, 901, 902, 903, 904, 906, so an aircraft at
+MSN 901 is a true positive and one at 905 a true negative for the same AD.
+
+**Then:** Phase 2 (indexing and retrieval), which is the largest block of build work.
+T-33 (`compute_compliance`) stays available throughout as parallel work — it depends on
+nothing and is pure arithmetic.
