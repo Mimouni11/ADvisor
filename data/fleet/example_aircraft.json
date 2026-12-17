@@ -1,0 +1,98 @@
+{
+  "registry_version": "1.0",
+  "as_of": "2026-12-17",
+  "source": "synthetic",
+  "aircraft": [
+    {
+      "tail_number": "TS-IMA",
+      "type_family": "ATR 72",
+      "model": "ATR 72-212A",
+      "msn": 901,
+      "manufacturer": "ATR",
+      "operator": "Example MRO customer",
+      "date_of_manufacture": "2010-03-18",
+      "status": "in_service",
+
+      "counters": {
+        "flight_hours": 28450.5,
+        "cycles": 31204,
+        "as_of": "2026-12-01",
+        "avg_fh_per_month": 185.0,
+        "avg_cycles_per_month": 210.0
+      },
+
+      "engines": [
+        {
+          "position": "1",
+          "manufacturer": "Pratt & Whitney Canada",
+          "model": "PW127M",
+          "serial": "PCE-RA0412",
+          "time_since_new_hours": 14220.0,
+          "cycles_since_new": 15880,
+          "installed_date": "2021-06-02"
+        },
+        {
+          "position": "2",
+          "manufacturer": "Pratt & Whitney Canada",
+          "model": "PW127M",
+          "serial": "PCE-RA0587",
+          "time_since_new_hours": 9870.0,
+          "cycles_since_new": 10944,
+          "installed_date": "2023-02-14"
+        }
+      ],
+
+      "propellers": [
+        {
+          "position": "1",
+          "manufacturer": "Hamilton Sundstrand",
+          "model": "568F-1",
+          "serial": "FR20100412",
+          "time_since_new_hours": 28450.5,
+          "cycles_since_new": 31204,
+          "installed_date": "2010-03-18"
+        },
+        {
+          "position": "2",
+          "manufacturer": "Hamilton Sundstrand",
+          "model": "568F-1",
+          "serial": "FR20100418",
+          "time_since_new_hours": 18030.0,
+          "cycles_since_new": 19770,
+          "installed_date": "2018-09-30"
+        }
+      ],
+
+      "mods_embodied": [
+        {
+          "mod_number": "05948",
+          "commercial_name": "-600 version",
+          "embodied_in_production": true,
+          "embodied_date": "2010-03-18"
+        }
+      ],
+
+      "sbs_embodied": [
+        {
+          "sb_reference": "ATR72-32-1089",
+          "revision": "02",
+          "embodied_date": "2019-11-04",
+          "embodied_at_flight_hours": 19880.0,
+          "embodied_at_cycles": 21640
+        }
+      ],
+
+      "compliance_records": [
+        {
+          "ad_reference": "2010-0063-E",
+          "action": "inspection",
+          "action_date": "2026-04-12",
+          "at_flight_hours": 26990.0,
+          "at_cycles": 29610,
+          "result": "no_finding",
+          "notes": "MSN 901 is named in this AD's applicability list."
+        }
+      ]
+    }
+  ]
+}

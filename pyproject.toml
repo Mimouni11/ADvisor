@@ -16,6 +16,7 @@ dependencies = [
     "pydantic-settings>=2.3",
     "python-dotenv>=1.0",
     "pyyaml>=6.0",
+    "jsonschema>=4.23",
     # retrieval
     "faiss-cpu>=1.8",
     "sentence-transformers>=3.0",
