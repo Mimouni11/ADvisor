@@ -1,0 +1,52 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.python-version
+
+# Tooling caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.coverage
+htmlcov/
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+*.local.yaml
+
+# Data: keep the tree, not the contents
+data/raw/**
+!data/raw/**/
+data/processed/**
+!data/processed/**/
+data/fleet/*.db
+data/fleet/*.sqlite*
+
+# Built indexes
+indexes/**
+!indexes/**/
+
+# Eval runs (test set and judge samples stay tracked)
+eval/results/**
+!eval/results/**/
+
+# Keep directory placeholders
+!.gitkeep
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/*
+!.vscode/settings.json

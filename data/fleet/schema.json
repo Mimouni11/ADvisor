@@ -1,0 +1,216 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://advisor.local/schemas/fleet.json",
+  "title": "Fleet registry",
+  "description": "Synthetic fleet of ATR 72 and A320-family aircraft. Field choices are driven by how real EASA AD applicability clauses are written: by exact model variant, by manufacturer serial number (MSN), and by embodied modifications or Service Bulletins.",
+  "type": "object",
+  "required": ["registry_version", "as_of", "aircraft"],
+  "additionalProperties": false,
+  "properties": {
+    "registry_version": {
+      "type": "string",
+      "description": "Schema revision this file was written against.",
+      "const": "1.0"
+    },
+    "as_of": {
+      "type": "string",
+      "format": "date",
+      "description": "Date the counters in this file were read. compute_compliance uses it as the reference point when a query gives no other."
+    },
+    "source": {
+      "type": "string",
+      "description": "How the data was produced. Always 'synthetic' for the delivered project.",
+      "enum": ["synthetic", "imported"]
+    },
+    "aircraft": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/aircraft" }
+    }
+  },
+
+  "$defs": {
+    "aircraft": {
+      "type": "object",
+      "required": ["tail_number", "type_family", "model", "msn", "counters"],
+      "additionalProperties": false,
+      "properties": {
+        "tail_number": {
+          "type": "string",
+          "pattern": "^[A-Z0-9]{1,2}-[A-Z0-9]{1,5}$",
+          "description": "Registration, e.g. TS-IMA. The key get_aircraft looks up."
+        },
+        "type_family": {
+          "type": "string",
+          "enum": ["ATR 72", "A320"],
+          "description": "Coarse family, used as the retrieval filter passed into search_directives."
+        },
+        "model": {
+          "type": "string",
+          "description": "Exact certified model as ADs name it. EASA applicability clauses list variants explicitly ('ATR 72-212A aeroplanes', 'A320-214'), so the family alone cannot decide applicability.",
+          "examples": ["ATR 72-212A", "ATR 72-202", "A320-214", "A321-231"]
+        },
+        "msn": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Manufacturer serial number, as an integer. ADs give these as bare numbers ('MSN 886, 897, 901') and as ranges, so numeric comparison is required."
+        },
+        "manufacturer": {
+          "type": "string",
+          "examples": ["ATR", "Airbus"]
+        },
+        "operator": { "type": "string" },
+        "date_of_manufacture": { "type": "string", "format": "date" },
+        "status": {
+          "type": "string",
+          "enum": ["in_service", "stored", "maintenance"],
+          "default": "in_service"
+        },
+
+        "counters": { "$ref": "#/$defs/counters" },
+
+        "engines": {
+          "type": "array",
+          "description": "Installed engines. Engine ADs apply through the installed component, so each carries its own serial and its own counters.",
+          "items": { "$ref": "#/$defs/component" }
+        },
+        "propellers": {
+          "type": "array",
+          "description": "Installed propellers (ATR only). Same reasoning as engines.",
+          "items": { "$ref": "#/$defs/component" }
+        },
+
+        "mods_embodied": {
+          "type": "array",
+          "description": "Manufacturer modifications embodied. Needed because applicability clauses turn on them, e.g. 'all MSN on which ATR mod 05948 has been embodied in production'.",
+          "items": { "$ref": "#/$defs/mod" }
+        },
+        "sbs_embodied": {
+          "type": "array",
+          "description": "Service Bulletins embodied. An AD often exempts aircraft that already have a given SB.",
+          "items": { "$ref": "#/$defs/sb_embodiment" }
+        },
+        "compliance_records": {
+          "type": "array",
+          "description": "What has been done against which AD, and at what point. The reference point for a recurring inspection's next due date.",
+          "items": { "$ref": "#/$defs/compliance_record" }
+        }
+      }
+    },
+
+    "counters": {
+      "type": "object",
+      "required": ["flight_hours", "cycles", "as_of"],
+      "additionalProperties": false,
+      "properties": {
+        "flight_hours": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Total accumulated flight hours (FH)."
+        },
+        "cycles": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Total accumulated flight cycles (FC)."
+        },
+        "as_of": {
+          "type": "string",
+          "format": "date",
+          "description": "When these counters were read. compute_compliance needs it to project a date limit."
+        },
+        "avg_fh_per_month": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Optional utilisation rate, for projecting when an FH limit will be reached."
+        },
+        "avg_cycles_per_month": { "type": "number", "minimum": 0 }
+      }
+    },
+
+    "component": {
+      "type": "object",
+      "required": ["position", "model", "serial"],
+      "additionalProperties": false,
+      "properties": {
+        "position": {
+          "type": "string",
+          "enum": ["1", "2", "LH", "RH"],
+          "description": "Installed position."
+        },
+        "manufacturer": { "type": "string", "examples": ["Pratt & Whitney Canada", "CFM", "Hamilton Standard"] },
+        "model": { "type": "string", "examples": ["PW127M", "CFM56-5B4", "568F-1"] },
+        "serial": {
+          "type": "string",
+          "description": "Component serial. Kept as a string: engine and propeller serials are not always purely numeric."
+        },
+        "time_since_new_hours": { "type": "number", "minimum": 0 },
+        "cycles_since_new": { "type": "integer", "minimum": 0 },
+        "installed_date": { "type": "string", "format": "date" }
+      }
+    },
+
+    "mod": {
+      "type": "object",
+      "required": ["mod_number"],
+      "additionalProperties": false,
+      "properties": {
+        "mod_number": { "type": "string", "examples": ["05948"] },
+        "commercial_name": {
+          "type": "string",
+          "description": "Name ADs use in parentheses, e.g. '-600 version'.",
+          "examples": ["-600 version"]
+        },
+        "embodied_in_production": {
+          "type": "boolean",
+          "description": "True when fitted on the production line. Some clauses say 'embodied in production' specifically."
+        },
+        "embodied_date": { "type": "string", "format": "date" }
+      }
+    },
+
+    "sb_embodiment": {
+      "type": "object",
+      "required": ["sb_reference"],
+      "additionalProperties": false,
+      "properties": {
+        "sb_reference": {
+          "type": "string",
+          "description": "SB number as the AD writes it.",
+          "examples": ["ATR72-32-1089", "A320-27-1234"]
+        },
+        "revision": { "type": "string", "examples": ["Original", "01", "02"] },
+        "embodied_date": { "type": "string", "format": "date" },
+        "embodied_at_flight_hours": { "type": "number", "minimum": 0 },
+        "embodied_at_cycles": { "type": "integer", "minimum": 0 }
+      }
+    },
+
+    "compliance_record": {
+      "type": "object",
+      "required": ["ad_reference", "action_date"],
+      "additionalProperties": false,
+      "properties": {
+        "ad_reference": {
+          "type": "string",
+          "description": "AD number as published.",
+          "examples": ["2024-0123", "2021-0120-E"]
+        },
+        "ad_revision": { "type": "string", "examples": ["R1", "R2"] },
+        "action": {
+          "type": "string",
+          "enum": ["inspection", "modification", "replacement", "one_time", "repetitive"],
+          "description": "What was done, which decides whether a next due point exists."
+        },
+        "action_date": { "type": "string", "format": "date" },
+        "at_flight_hours": { "type": "number", "minimum": 0 },
+        "at_cycles": { "type": "integer", "minimum": 0 },
+        "result": {
+          "type": "string",
+          "enum": ["no_finding", "finding_rectified", "deferred"],
+          "description": "Outcome. 'deferred' is what the internal policy's deferral rules apply to."
+        },
+        "notes": { "type": "string" }
+      }
+    }
+  }
+}
