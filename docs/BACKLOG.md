@@ -72,9 +72,14 @@ the design doc describes — so the type filter from `get_aircraft` (T-25) is wh
 it, and T-26 measures whether it works. The test set should stay roughly even across the
 two types rather than following the corpus ratio, or ATR failures hide in a small sample.
 
-Supersession status is often visible in the EASA filename
-(`easa_ad_2006_0219_R2_superseded.pdf`) — a cheap first signal for T-21, to be confirmed
-against the document text.
+Supersession status is visible in the EASA filename
+(`easa_ad_2006_0219_R2_superseded.pdf`). **Confirmed unambiguous in T-20** and no longer
+needs corroboration from the document text: across all 979 downloaded AD numbers, 337 are
+marked superseded and 638 are not; only 4 carry both a marked and an unmarked file, and in
+each of those the unmarked one is an attachment (an AFM Temporary Revision), not a competing
+revision. Of the 660 ingested ADs, 254 are superseded (222 A320, 32 ATR 72) — they are kept
+and flagged, not dropped, because "AD X was superseded by Y" is the correct answer to a
+question about X, and deleting X turns that into a false "no such AD".
 
 ---
 
@@ -139,7 +144,8 @@ they occur in the corpus rather than being manufactured:
 
 | ID | Task | Size | Depends on | Status |
 |----|------|------|------------|--------|
-| T-20 | Loader + paragraph chunker for AD/SB text (text chunks only, never parsed into a table) | M | T-10 | todo |
+| T-20 | Loader + section chunker for AD text (text chunks only, never parsed into a table) | M | T-10 | **done** |
+| T-20b | Policy loader + markdown chunker for `data/policy/` — different structure entirely (YAML front matter, `##` headings), so `chunker.py` does not apply | S | T-13 | **done** |
 | T-21 | Metadata extraction per chunk: type, AD/SB number, revision, ATA, issue date, status, target, family | M | T-20 | todo |
 | T-22 | Dense leg: encode chunks with `intfloat/e5-base-v2` (mind its `query:` / `passage:` prefixes), build the FAISS index, persist it with the chunk metadata alongside | M | T-21 | todo |
 | T-22b | Index build is reproducible and incremental: re-running on new ADs does not rebuild everything; index version + corpus hash recorded | S | T-22 | todo |
@@ -153,6 +159,72 @@ they occur in the corpus rather than being manufactured:
 
 **T-26 is the one measurement the design doc promises explicitly** ("measured, not assumed").
 It needs the exact-reference test queries, so it waits on T-54.
+
+**T-20b existed because nothing else covered the policy.** T-31 (`search_policy`) depends on
+T-13 and T-24, but no task between them turned the policy markdown into chunks — so without
+T-20b, `search_policy` would have shipped against an empty index. Done alongside T-20 in the
+same branch.
+
+### T-20b findings
+
+**The chunk boundary is the clause, not the section.** A policy answer has to cite the rule
+it rests on — "15% for an Emergency AD, per §3.3, PRO-AD-010" — and a §3-sized chunk spanning
+§3.1 to §3.5 cannot be cited that precisely. 31 clauses plus a header chunk, 32 in total,
+149–545 chars.
+
+**Each chunk is prefixed with its own label** (`MPM-AD §3.3 — Planning buffer (PRO-AD-010)`).
+The clauses are short, and retrieved bare, "the buffer is 15%" says nothing about which
+manual, which section or which procedure it belongs to — neither to the encoder nor to the
+answer that cites it. The procedure code lives in the `##` heading, so it is pushed down onto
+every clause beneath it.
+
+**Policy chunks carry `type_family: "all"`.** The policy governs every aircraft; given a real
+type family, the T-25 type filter would hide it from half the fleet's questions.
+
+`split_oversized` was made public in `chunker.py` so the policy chunker could reuse it rather
+than reach into a private name across modules. Nothing else is shared: the two documents have
+no structure in common, only the `Chunk` they produce, so one index holds both.
+
+### T-20 findings
+
+**SBs needed no loader.** T-20's original scope said "AD/SB text", but `data/raw/sb/atr72`
+and `data/raw/sb/a320` are empty and stay that way: T-12 was dropped, so no SB documents
+exist. What the agent knows about SBs comes from the ADs that reference them — already
+chunked — plus `sb_contexts.jsonl`. Scope narrowed to AD text, deliberately.
+
+**Boilerplate is stripped by anchor, not by sentence.** Four rounds of fixes failed because
+the patterns matched whole sentences while EASA rewrote its template four times between 2005
+and 2026. The same legal preamble cites EC 2042/2003, or Regulation (EU) 1321/2014, or — in
+the 2005-2008 template — no regulation at all. Patterns now anchor on the few phrases that
+survived every rewrite (`Part M.A.301`, `Part 21(.)A.3B`, `Alternative Methods of
+Compliance`, any e-mail address) and drop the paragraph containing them.
+
+**Template era is recorded per document** (`2014` 419, `2003` 168, `2005` 37, emergency 4,
+unknown 32) so a boilerplate failure can be reported per era instead of per document.
+
+**The SUPERSEDED watermark strip is case-sensitive, on purpose.** Superseded PDFs carry a red
+diagonal stamp that pypdf extracts as text, 683 times across 181 files, landing mid-sentence.
+All-caps `SUPERSEDED` is always that watermark; mixed-case `superseded` is always real
+supersedure history (414 occurrences) and is what a revision question retrieves on. A
+case-insensitive strip would pass the boilerplate tests and silently delete all of it.
+
+**Supersedure is only ever recorded backwards.** A superseded AD cannot name its replacement —
+it was written first, and its own `Supersedure:` field reads `None`. The link lives in the
+newer AD (`2016-0257` → "supersedes EASA 2016-0069"), so the forward map is built by
+inverting that field across the corpus: 224 ADs carry one, resolving 197 of the 254
+superseded ADs (78%). The other 57 point outside the ATR 72 / A320 corpus and are a
+legitimate no-answer. **This is T-21 work; nothing computes it yet.**
+
+**Corpus result:** 660 ADs → 5,317 chunks, mean 807 chars, 3,223 current / 2,094 superseded.
+No boilerplate survivors, no duplicate chunk ids. 1.5% of ADs have no Applicability chunk,
+2.9% no compliance section. Tests run against the real corpus, not fixtures, and skip when it
+is absent — every boilerplate bug so far got past a passing fixture test.
+
+**Left open, deliberately:** 164 chunks (3.1%) exceed the 1800-char cap as single
+unsplittable sentences, mostly MSN lists — the embedding model will truncate them. Appendices
+(165 files) stay glued to the `Remarks` chunk, carrying reporting forms and garbled table
+text; some appendices hold real procedures, so splitting them off is a judgement call left
+for T-21.
 
 The notebook's chain is dense-only: FAISS retriever → rerank → answer. Everything lexical
 (T-23, T-23b), all metadata filtering (T-21, T-25) and the merge step (T-24) are written
@@ -268,6 +340,12 @@ same argument and should be done either way.
 **Phase 1 is complete.** T-01, T-10 (662 EASA-format ADs), T-11 (1,004 SB references),
 T-13 (policy MPM-AD rev 3), T-14 (fleet schema), T-15 (10-aircraft fleet, validates
 clean). Dropped: T-02, T-12.
+
+**Phase 2 has started.** T-20 and T-20b are done: 660 ADs chunk into 5,317 passages and the
+policy manual into 32 clause-level chunks, all emitting the same `Chunk` so one index holds
+both. No boilerplate survivors, no duplicate ids, tested against the real corpus. Next is
+T-21 (metadata extraction), which inherits two open calls from T-20 — what to do with
+appendices, and building the forward supersedure map.
 
 ### The fleet's anchors (T-15)
 

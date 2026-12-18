@@ -1,0 +1,230 @@
+"""Chunker tests: section boundaries, whole-section rule, oversized splitting."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from advisor.ingestion.chunker import (
+    DEFAULT_MAX_CHARS,
+    chunk_document,
+    split_sections,
+)
+from advisor.ingestion.loaders import ADDocument
+
+AD_TEXT = """EASA AD No.: 2024-0123
+ATA 32 - Landing Gear - Main Landing Gear Rear Hinge Pin - Inspection
+
+Manufacturer: ATR - GIE Avions de Transport Regional
+Applicability: ATR 72-212A aeroplanes, manufacturer serial numbers (MSN) 1165 to
+1627 inclusive, except those on which ATR modification (mod) 10052 has been
+embodied in production, and except MSN 1589, 1591, 1592 and 1595.
+
+Reason: Cases of rupture of the Main Landing Gear rear hinge pin were reported.
+This condition, if not detected and corrected, could lead to collapse of the MLG.
+
+Required Action(s) and Compliance Time(s): Within 600 flight hours (FH) or 12
+months, whichever occurs first after the effective date of this AD, accomplish a
+detailed visual inspection of the MLG rear hinge pin in accordance with the
+instructions of the ATR SB.
+
+Ref. Publications: ATR Service Bulletin ATR72-32-1089 original issue.
+
+Remarks: Enquiries regarding this AD should be referred to EASA.
+
+Effective Date: 12 May 2024
+"""
+
+
+def make_doc(text: str = AD_TEXT, ad_number: str = "2024-0123") -> ADDocument:
+    return ADDocument(ad_number=ad_number, text=text,
+                      source_pdf=Path("data/raw/ad/atr72/x.pdf"),
+                      type_family="ATR 72")
+
+
+def test_sections_are_found_by_title():
+    names = [name for name, _, _ in split_sections(AD_TEXT)]
+    assert "Header" in names
+    assert "Applicability" in names
+    assert "Reason" in names
+    assert any(n.startswith("Required Action") for n in names)
+
+
+def test_header_holds_the_ad_number_and_models():
+    header = next(body for name, body, _ in split_sections(AD_TEXT)
+                  if name == "Header")
+    assert "2024-0123" in header
+    assert "ATA 32" in header
+
+
+def test_applicability_stays_in_one_chunk():
+    chunks = chunk_document(make_doc())
+    app = [c for c in chunks if c.section == "Applicability"]
+    assert len(app) == 1, "a short Applicability section must not be split"
+    text = app[0].text
+    # The whole exclusion logic must survive together, or applicability cannot be
+    # decided from a single retrieved passage.
+    assert "1165 to" in text and "1627" in text
+    assert "10052" in text
+    assert "1589" in text and "1595" in text
+
+
+def test_compliance_time_stays_with_its_action():
+    chunks = chunk_document(make_doc())
+    action = [c for c in chunks if c.section.startswith("Required Action")]
+    assert len(action) == 1
+    assert "600 flight hours" in action[0].text
+    assert "detailed visual inspection" in action[0].text
+
+
+def test_chunk_ids_are_unique_and_traceable():
+    chunks = chunk_document(make_doc())
+    ids = [c.chunk_id for c in chunks]
+    assert len(ids) == len(set(ids))
+    assert all(c.chunk_id.startswith("2024-0123::") for c in chunks)
+    assert all(c.ad_number == "2024-0123" for c in chunks)
+    assert all(c.type_family == "ATR 72" for c in chunks)
+
+
+def test_short_trailing_section_is_merged_not_dropped():
+    chunks = chunk_document(make_doc())
+    joined = "\n".join(c.text for c in chunks)
+    assert "12 May 2024" in joined, "Effective Date must survive somewhere"
+
+
+def test_oversized_section_splits_at_paragraph_boundaries():
+    para = ("Inspect the attachment fittings and report any finding to the "
+            "manufacturer without delay. ") * 12          # ~1000 chars
+    long_text = (
+        "EASA AD No.: 2024-9999\n\n"
+        "Applicability: ATR 72-212A aeroplanes, all MSN.\n\n"
+        f"Required Action(s) and Compliance Time(s): {para}\n\n{para}\n\n{para}\n"
+    )
+    chunks = chunk_document(make_doc(long_text, "2024-9999"))
+    action = [c for c in chunks if c.section.startswith("Required Action")]
+    assert len(action) > 1, "an oversized section must be split"
+    assert all(len(c.text) <= DEFAULT_MAX_CHARS + 200 for c in action)
+    assert [c.part for c in action] == list(range(1, len(action) + 1))
+    assert all(c.part_count == len(action) for c in action)
+    assert all(c.is_split for c in action)
+    # Each part must still name its section, or a retrieved part is unattributable.
+    assert all(c.text.startswith("Required Action") for c in action)
+
+
+def test_page_furniture_is_stripped():
+    noisy = (
+        "EASA AD No.: 2024-0123\n"
+        "ATA 32 - Landing Gear\n\n"
+        "Applicability: ATR 72-212A aeroplanes, all MSN.\n\n"
+        "Reason: Chafing was found on a harness bundle. "
+        "EASA AD No.: 2024-0123 "
+        "TE.CAP.00110-010 © European Union Aviation Safety Agency. All rights "
+        "reserved. ISO9001 Certified. Proprietary document. Copies are not "
+        "controlled. Confirm revision status through the EASA-Internet/Intranet. "
+        "An agency of the European Union Page 2 of 3 "
+        "The investigation showed insufficient clearance.\n"
+    )
+    chunks = chunk_document(make_doc(noisy, "2024-0123"))
+    reason = next(c for c in chunks if c.section == "Reason")
+    assert "TE.CAP" not in reason.text
+    assert "ISO9001" not in reason.text
+    assert "Page 2 of 3" not in reason.text
+    assert "An agency of the European Union" not in reason.text
+    # the actual content either side of the page break survives
+    assert "Chafing was found" in reason.text
+    assert "insufficient clearance" in reason.text
+    # the repeated AD-number stamp is gone from the body...
+    assert "EASA AD No." not in reason.text
+    # ...but kept once in the header, where the lexical leg can match it
+    header = next(c for c in chunks if c.section == "Header")
+    assert "2024-0123" in header.text
+
+
+def test_legal_preamble_and_standard_remarks_are_stripped():
+    text = (
+        "EASA AD No.: 2024-0123\n"
+        "Issued: 01 March 2022 In accordance with Regulation (EU) 1321/2014 Annex "
+        "I, Part M.A.301, the continuing airworthiness of an aircraft shall be "
+        "ensured by accomplishing any applicable ADs. Consequently, no person may "
+        "operate an aircraft to which an AD applies, except in accordance with the "
+        "requirements of that AD, unless otherwise specified by the Agency "
+        "[Regulation (EU) 1321/2014 Annex I, Part M.A.303] or agreed with the "
+        "Authority of the State of Registry [Regulation (EU) 2018/1139, Article 71 "
+        "exemption]. Type/Model designation(s): ATR 72 aeroplanes\n\n"
+        "Applicability: ATR 72-212A aeroplanes, all MSN.\n\n"
+        # Wrapped mid-phrase, exactly as pypdf returns it from a real AD: the
+        # boilerplate patterns must survive line wrapping.
+        # Double space at a column break, and a wrap mid-phrase: both occur in the
+        # real corpus and both defeated earlier versions of these patterns.
+        "Remarks: 1. If requested and appropriately substantiated, EASA can approve\n"
+        "Alternative Methods of  Compliance for this AD.\n\n"
+        "2. The original issue was posted as PAD 20-141.\n\n"
+        "3. Enquiries regarding this AD should be referred to the EASA Safety\n"
+        "Information Section, Certification Directorate.\n"
+        "E-mail: ADs@easa.europa.eu.\n\n"
+        "5. For any question concerning the technical content of the requirements "
+        "in this AD, please contact: ATR - GIE Avions de Transport Regional, "
+        "Continued Airworthiness Service, Telephone: +33 (0)5 62 21 62 21, "
+        "E-mail: continued.airworthiness@atr-aircraft.com.\n"
+    )
+    chunks = chunk_document(make_doc(text, "2024-0123"))
+    joined = "\n".join(c.text for c in chunks)
+    assert "Part M.A.301" not in joined
+    assert "Article 71 exemption" not in joined
+    assert "Alternative Methods of Compliance" not in joined
+    assert "ADs@easa.europa.eu" not in joined
+    assert "continued.airworthiness@atr-aircraft.com" not in joined
+    assert "Telephone" not in joined
+    # type designation survives: it is what the type filter matches on
+    assert "Type/Model designation(s)" in joined
+    assert "ATR 72 aeroplanes" in joined
+    # the AD-specific remark survives
+    assert "PAD 20-141" in joined
+
+
+def test_no_runs_of_blank_lines_after_stripping():
+    text = (
+        "EASA AD No.: 2024-0123\n\n"
+        "Applicability: ATR 72-212A aeroplanes, all MSN.\n\n"
+        "Reason: First part. EASA AD No.: 2024-0123 "
+        "An agency of the European Union Page 2 of 3 Second part.\n"
+    )
+    chunks = chunk_document(make_doc(text, "2024-0123"))
+    for c in chunks:
+        assert "\n\n\n" not in c.text
+        assert "  " not in c.text
+
+
+def test_front_matter_stays_in_the_header_chunk():
+    # Effective Date, TCDS, ATA and Manufacturer all appear BEFORE Applicability in
+    # real EASA ADs; they belong to the header, not to a section of their own.
+    text = (
+        "EASA AD No.: 2020-0227R1\n"
+        "Effective Date: Revision 1: 08 March 2022\n"
+        "TCDS Number(s): EASA.A.084\n"
+        "ATA 92 - Electrical Routing - Electrical Harness Routes\n"
+        "Manufacturer(s): ATR-GIE Avions de Transport Regional\n\n"
+        "Applicability: ATR 72-212A aeroplanes, MSN 1165 to 1627 inclusive.\n\n"
+        "Reason: An occurrence has been reported of an electrical fault.\n"
+    )
+    chunks = chunk_document(make_doc(text, "2020-0227R1"))
+    header = next(c for c in chunks if c.section == "Header")
+    assert "ATA 92" in header.text
+    assert "Manufacturer(s)" in header.text
+    assert "EASA.A.084" in header.text
+    assert "08 March 2022" in header.text
+    # and no separate Effective Date chunk swallowed them
+    assert not any(c.section == "Effective Date" for c in chunks)
+
+
+def test_document_without_titles_yields_a_header_chunk():
+    chunks = chunk_document(make_doc("Some unstructured text about an aeroplane.",
+                                     "0000-0000"))
+    assert len(chunks) == 1
+    assert chunks[0].section == "Header"
+
+
+@pytest.mark.parametrize("empty", ["", "   \n\n  "])
+def test_empty_document_yields_no_chunks(empty):
+    assert chunk_document(make_doc(empty, "0000-0001")) == []
