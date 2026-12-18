@@ -1,0 +1,133 @@
+#!/usr/bin/env python3
+"""Build the dense FAISS index from the AD corpus and the policy manual.
+
+The first run downloads intfloat/e5-base-v2 (~440 MB) and encodes 5,574 chunks
+on CPU, which takes minutes rather than seconds. Smoke-test with --limit first.
+
+Usage:
+    python scripts/build_index.py --limit 20     # ~1 minute, proves the chain
+    python scripts/build_index.py                # the whole corpus
+    python scripts/build_index.py --check        # is the existing index stale?
+    python scripts/build_index.py --search "rudder pedal rod inspection"
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from advisor.ingestion import (  # noqa: E402
+    build_supersedure_map,
+    chunk_document,
+    chunk_policy,
+    extract_ad_metadata,
+    extract_policy_metadata,
+    iter_ad_documents,
+    iter_policy_documents,
+)
+from advisor.retrieval.dense import (  # noqa: E402
+    DEFAULT_BATCH_SIZE,
+    DEFAULT_INDEX_DIR,
+    MODEL_NAME,
+    DenseIndex,
+    build_index,
+    save_index,
+)
+
+
+def gather_chunks(limit: int = 0) -> list:
+    """Chunk the AD corpus and the policy, with metadata stamped on."""
+    docs = list(iter_ad_documents(limit=limit))
+    # The supersedure map is built from whatever is loaded. Under --limit it is
+    # necessarily partial, so a limited index must not be treated as complete.
+    supersedure = build_supersedure_map(docs)
+
+    chunks = []
+    for doc in docs:
+        chunks.extend(chunk_document(doc, metadata=extract_ad_metadata(doc, supersedure)))
+    for policy in iter_policy_documents():
+        chunks.extend(chunk_policy(policy, metadata=extract_policy_metadata(policy)))
+    return chunks
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--limit", type=int, default=0,
+                    help="index only the first N ADs (smoke test)")
+    ap.add_argument("--index-dir", type=Path, default=DEFAULT_INDEX_DIR)
+    ap.add_argument("--model", default=MODEL_NAME)
+    ap.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE)
+    ap.add_argument("--device", default=None, help="cpu, cuda; default auto")
+    ap.add_argument("--check", action="store_true",
+                    help="report whether the existing index matches the corpus")
+    ap.add_argument("--search", metavar="QUERY",
+                    help="search the existing index and print the top hits")
+    ap.add_argument("-k", type=int, default=5)
+    ap.add_argument("--include-superseded", action="store_true")
+    args = ap.parse_args()
+
+    if args.search:
+        index = DenseIndex.load(args.index_dir)
+        hits = index.search(args.search, k=args.k,
+                            include_superseded=args.include_superseded)
+        if not hits:
+            print("no hits")
+            return 0
+        for rank, hit in enumerate(hits, 1):
+            flag = " [SUPERSEDED]" if hit.metadata.get("superseded") else ""
+            print(f"{rank}. {hit.score:.4f}  {hit.chunk_id}  "
+                  f"[{hit.metadata.get('type_family', '?')}] "
+                  f"{hit.section}{flag}")
+            print(f"    {hit.text[:200].strip()}\n")
+        return 0
+
+    if args.check:
+        index = DenseIndex.load(args.index_dir)
+        chunks = gather_chunks()
+        stale = index.is_stale_for(chunks)
+        print(f"index:  {index.manifest.count} vectors, model {index.manifest.model}")
+        print(f"built:  {index.manifest.built_at}")
+        print(f"corpus: {len(chunks)} chunks now")
+        print("STALE — rebuild" if stale else "up to date")
+        return 1 if stale else 0
+
+    print(f"chunking{' (limit %d ADs)' % args.limit if args.limit else ''} ...")
+    chunks = gather_chunks(args.limit)
+    print(f"  {len(chunks)} chunks")
+
+    # Load the model outside the timer. The first run downloads ~440 MB, which
+    # would otherwise be reported as encoding time — 651s for 164 chunks, when
+    # the encoding itself took 25.
+    from advisor.retrieval.dense import load_encoder  # noqa: PLC0415
+
+    print(f"loading {args.model} ...")
+    loading = time.time()
+    encoder = load_encoder(args.model, device=args.device)
+    print(f"  ready in {time.time() - loading:.1f}s")
+
+    # Measured on the full corpus: 5,574 chunks in 1,264s. A --limit run looks
+    # faster (6.9/s) because the first ADs chunk shorter than average; the whole
+    # corpus is the honest number.
+    rate = 4.4          # chunks/s on CPU, batch 32
+    print(f"encoding {len(chunks)} chunks "
+          f"(~{len(chunks) / rate / 60:.0f} min at ~{rate:.0f}/s on CPU) ...")
+    started = time.time()
+    index, manifest = build_index(chunks, encoder=encoder, model_name=args.model,
+                                  batch_size=args.batch_size)
+    elapsed = time.time() - started
+
+    out = save_index(index, chunks, manifest, args.index_dir)
+    print(f"  {manifest.count} vectors, dim {manifest.dimension}, "
+          f"{elapsed:.1f}s ({manifest.count / max(elapsed, 0.001):.1f} chunks/s)")
+    print(f"  written to {out}")
+    if args.limit:
+        print("  NOTE: partial index (--limit). Supersedure links are incomplete.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

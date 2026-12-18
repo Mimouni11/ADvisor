@@ -186,6 +186,19 @@ def test_a_short_appendix_still_merges_rather_than_being_dropped():
     assert "TS-1069" in " ".join(c.text for c in chunks)
 
 
+def test_exotic_line_breaks_are_normalised_away():
+    """pypdf emits NEL (\\x85) and friends. They are invisible, tokenize as
+    junk, and are treated as line ends by str.splitlines() — which broke the
+    index's JSONL file apart mid-record."""
+    doc = make_doc(
+        "Applicability: ATR 72-212A aeroplanes,\x85all MSN below 1000.\n\n"
+        "Reason: A defect\u2028was found during\x0ban inspection of the assembly.",
+        "2024-0006")
+    for chunk in chunk_document(doc):
+        for bad in "\x85\x0b\x0c\u2028\u2029":
+            assert bad not in chunk.text, repr(chunk.text[:80])
+
+
 def test_page_furniture_is_stripped():
     noisy = (
         "EASA AD No.: 2024-0123\n"

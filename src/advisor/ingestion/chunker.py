@@ -259,6 +259,11 @@ def _normalise(text: str) -> str:
     Compliance" only matches a boilerplate pattern once the wrap is undone.
     """
     text = text.replace("\r\n", "\n").replace("\r", "\n")
+    # Exotic line breaks that pypdf emits and that nothing downstream expects:
+    # NEL (\x85), vertical tab, form feed, LINE/PARAGRAPH SEPARATOR. They are
+    # invisible, they tokenize as junk, and str.splitlines() treats them as line
+    # ends — which broke the index's JSONL file into fragments mid-record.
+    text = re.sub(r"[\x0b\x0c\x1c-\x1e\x85\u2028\u2029]", "\n", text)
     text = re.sub(r"[ \t]*\n[ \t]*\n[ \t]*", "\n\n", text)   # keep paragraph breaks
     text = re.sub(r"(?<![.\n:;])\n(?!\n)", " ", text)        # join wrapped lines
     text = strip_boilerplate(text)

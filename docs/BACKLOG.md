@@ -150,11 +150,11 @@ they occur in the corpus rather than being manufactured:
 | T-20b | Policy loader + markdown chunker for `data/policy/` — different structure entirely (YAML front matter, `##` headings), so `chunker.py` does not apply | S | T-13 | **done** |
 | T-21 | Metadata extraction per chunk: type, AD/SB number, revision, ATA, issue date, status, target, family | M | T-20 | **done** |
 | T-21b | Chunking cleanup before the index exists: appendices split off from the section that absorbed them, and the size cap made a real invariant | S | T-20 | **done** |
-| T-22 | Dense leg: encode chunks with `intfloat/e5-base-v2` (mind its `query:` / `passage:` prefixes), build the FAISS index, persist it with the chunk metadata alongside | M | T-21 | todo |
+| T-22 | Dense leg: encode chunks with `intfloat/e5-base-v2` (mind its `query:` / `passage:` prefixes), build the FAISS index, persist it with the chunk metadata alongside | M | T-21 | **done** |
 | T-22b | Index build is reproducible and incremental: re-running on new ADs does not rebuild everything; index version + corpus hash recorded. **Caveat from T-21:** supersedure is corpus-level, so a newly added AD can change an *existing* AD's `superseded_by` — an incremental build must re-stamp the ADs the newcomer supersedes, not only index the newcomer. A full rebuild of 660 docs is cheap, so full is the default until it isn't | S | T-22 | todo |
 | T-23 | Lexical leg, built from scratch: BM25 over the same chunks, persisted beside FAISS | M | T-22 | todo |
 | T-23b | Exact-ID matching: regex for AD/SB/revision patterns (`2024-0123`, `ATR72-32-1089`, `R1`/`R2`) in the query, with a score boost when the pattern appears verbatim in a chunk | M | T-23 | todo |
-| T-24 | Merge the two candidate lists (decide and document the strategy: RRF or weighted score) | M | T-23b | todo |
+| T-24 | Merge the two candidate lists (decide and document the strategy: RRF or weighted score). **Evidence from T-22 points to RRF:** e5 cosine scores cluster in a narrow high band — 0.79 to 0.86 across hits ranging from a near-exact match to a loosely related one — so absolute thresholds are meaningless and weighted combination with unbounded BM25 scores would need arbitrary rescaling. RRF uses ranks and sidesteps both | M | T-23b | todo |
 | T-24b | Cross-encoder rerank with `cross-encoder/ms-marco-MiniLM-L-6-v2` over the merged candidates; k in / n out configurable | M | T-24 | todo |
 | T-25 | Filters: aircraft type, target, status — superseded excluded by default and labelled when returned | S | T-21 | todo |
 | T-25b | One retrieval interface both search tools call, so the agent never touches FAISS or BM25 directly (keeps the roadmap's index split a data change, not a code change) | S | T-24b | todo |
@@ -229,6 +229,51 @@ silently drop every chunk of the other kind.
 
 The short-section merge path now uses `dataclasses.replace` instead of rebuilding the
 `Chunk` by hand, which had already dropped a field once.
+
+### T-22 findings
+
+**One index holds ADs and policy.** They already carry identical flat metadata keys, so
+`doc_type` separates them at query time and T-25b can put a single retrieval interface in
+front of both search tools. Splitting later is a data change; merging back would not be.
+
+**Exact search, deliberately.** 5,574 vectors is small. `IndexFlatIP` over L2-normalised
+embeddings — inner product is then cosine — searches in under a millisecond. IVF or HNSW
+would add training, tuning and recall loss to solve a problem this corpus does not have.
+
+**The e5 prefixes are applied in one place and asserted.** `e5-base-v2` is asymmetric:
+`passage:` when indexing, `query:` when searching. Omitting them does not raise — it
+retrieves worse, which would have surfaced at T-26 as an unexplained result. Three tests
+cover it, including one asserting the two paths give different vectors for identical text.
+
+**Row *i* of `chunks.jsonl` is vector *i***, and loading refuses an index whose counts
+disagree. If those drift, every hit names the wrong AD and nothing about the output looks
+wrong.
+
+**Scores cluster in a narrow band.** The known-item query returned 0.8558 for the right
+chunk and 0.8090 for a loosely related one — a 0.05 spread between "exactly this" and
+"same system, different fault". This is why T-24 should use RRF; see its row.
+
+**`str.splitlines()` is wrong for JSONL.** It breaks on `\x85` (NEL), `\x0b`, `\u2028` and
+others, which `json.dumps(ensure_ascii=False)` leaves unescaped — and pypdf emits `\x85`.
+164 records became 179 fragments and loading died on a half-record. Two fixes: split on
+`\n` only, and normalise those characters out of chunk text in the first place, where they
+were also quietly degrading 15 chunks' embeddings.
+
+**Timing on CPU:** 5,574 chunks in 1,264s — **4.4 chunks/s, about 21 minutes**, batch 32.
+A `--limit 20` run reports 6.9/s because the first ADs chunk shorter than average, so the
+full-corpus figure is the honest one. The model is a 440 MB first-run download.
+
+**Two results worth recording, both from the full index.**
+
+*The supersedure filter works in the wild.* "rudder pedal rod inspection" returns AD
+2012-0064 — the AD that superseded 2010-0063-E. The dead AD is filtered out and its live
+replacement surfaces in its place, unprompted. That is the behaviour the whole
+keep-and-flag decision was for.
+
+*Policy is findable without its filter.* "what buffer applies to an emergency AD" ranks
+`MPM-AD §3.3` **first out of 5,574 chunks**, of which only 32 are policy, and the whole
+top 3 is policy. So `search_policy` does not depend on the `doc_type` filter for
+relevance — the filter stays as a guarantee, not as the mechanism.
 
 ### T-21b findings
 
@@ -436,10 +481,15 @@ same argument and should be done either way.
 T-13 (policy MPM-AD rev 3), T-14 (fleet schema), T-15 (10-aircraft fleet, validates
 clean). Dropped: T-02, T-12.
 
-**Phase 2 is underway.** T-20, T-20b and T-21 are done: 660 ADs chunk into 5,317 passages
+**Phase 2 is underway.** T-20, T-20b and T-21 are done: 660 ADs chunk into 5,542 passages
 and the policy manual into 32 clause-level chunks, all emitting the same `Chunk` with the
 same flat filter keys, so one index holds both. Metadata coverage is 97–99% on the fields
-retrieval filters on. Next is T-22 (FAISS).
+retrieval filters on.
+
+T-22 is done: 5,574 chunks encode with `e5-base-v2` into a FAISS index that searches,
+filters and reports its own staleness. A known-item check — "broken rudder pedal rod" —
+returns 2010-0063-E's required-action chunk first. Next is T-23 (BM25 over the same
+chunks).
 
 The two T-20 leftovers are closed: appendices are their own sections, and no chunk exceeds
 the cap. See the T-21b findings.
