@@ -145,7 +145,7 @@ they occur in the corpus rather than being manufactured:
 | ID | Task | Size | Depends on | Status |
 |----|------|------|------------|--------|
 | T-20 | Loader + section chunker for AD text (text chunks only, never parsed into a table) | M | T-10 | **done** |
-| T-20b | Policy loader + markdown chunker for `data/policy/` — different structure entirely (YAML front matter, `##` headings), so `chunker.py` does not apply | S | T-13 | todo |
+| T-20b | Policy loader + markdown chunker for `data/policy/` — different structure entirely (YAML front matter, `##` headings), so `chunker.py` does not apply | S | T-13 | **done** |
 | T-21 | Metadata extraction per chunk: type, AD/SB number, revision, ATA, issue date, status, target, family | M | T-20 | todo |
 | T-22 | Dense leg: encode chunks with `intfloat/e5-base-v2` (mind its `query:` / `passage:` prefixes), build the FAISS index, persist it with the chunk metadata alongside | M | T-21 | todo |
 | T-22b | Index build is reproducible and incremental: re-running on new ADs does not rebuild everything; index version + corpus hash recorded | S | T-22 | todo |
@@ -160,9 +160,30 @@ they occur in the corpus rather than being manufactured:
 **T-26 is the one measurement the design doc promises explicitly** ("measured, not assumed").
 It needs the exact-reference test queries, so it waits on T-54.
 
-**T-20b exists because nothing else covers the policy.** T-31 (`search_policy`) depends on
-T-13 and T-24, but no task between them turns the policy markdown into chunks — so without
-T-20b, `search_policy` ships against an empty index.
+**T-20b existed because nothing else covered the policy.** T-31 (`search_policy`) depends on
+T-13 and T-24, but no task between them turned the policy markdown into chunks — so without
+T-20b, `search_policy` would have shipped against an empty index. Done alongside T-20 in the
+same branch.
+
+### T-20b findings
+
+**The chunk boundary is the clause, not the section.** A policy answer has to cite the rule
+it rests on — "15% for an Emergency AD, per §3.3, PRO-AD-010" — and a §3-sized chunk spanning
+§3.1 to §3.5 cannot be cited that precisely. 31 clauses plus a header chunk, 32 in total,
+149–545 chars.
+
+**Each chunk is prefixed with its own label** (`MPM-AD §3.3 — Planning buffer (PRO-AD-010)`).
+The clauses are short, and retrieved bare, "the buffer is 15%" says nothing about which
+manual, which section or which procedure it belongs to — neither to the encoder nor to the
+answer that cites it. The procedure code lives in the `##` heading, so it is pushed down onto
+every clause beneath it.
+
+**Policy chunks carry `type_family: "all"`.** The policy governs every aircraft; given a real
+type family, the T-25 type filter would hide it from half the fleet's questions.
+
+`split_oversized` was made public in `chunker.py` so the policy chunker could reuse it rather
+than reach into a private name across modules. Nothing else is shared: the two documents have
+no structure in common, only the `Chunk` they produce, so one index holds both.
 
 ### T-20 findings
 
@@ -320,11 +341,11 @@ same argument and should be done either way.
 T-13 (policy MPM-AD rev 3), T-14 (fleet schema), T-15 (10-aircraft fleet, validates
 clean). Dropped: T-02, T-12.
 
-**Phase 2 has started.** T-20 is done: 660 ADs load and chunk into 5,317 passages with no
-boilerplate survivors and no duplicate ids, tested against the real corpus. Next is T-21
-(metadata extraction), which also inherits two open calls from T-20 — what to do with
-appendices, and building the forward supersedure map. T-20b (policy chunker) was added
-because nothing else covered it.
+**Phase 2 has started.** T-20 and T-20b are done: 660 ADs chunk into 5,317 passages and the
+policy manual into 32 clause-level chunks, all emitting the same `Chunk` so one index holds
+both. No boilerplate survivors, no duplicate ids, tested against the real corpus. Next is
+T-21 (metadata extraction), which inherits two open calls from T-20 — what to do with
+appendices, and building the forward supersedure map.
 
 ### The fleet's anchors (T-15)
 

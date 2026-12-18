@@ -6,6 +6,7 @@ Usage:
     python scripts/inspect_chunks.py --limit 20      # quick look
     python scripts/inspect_chunks.py --show 2020-0227R1   # dump one AD's chunks
     python scripts/inspect_chunks.py --no-cache      # force re-parsing the PDFs
+    python scripts/inspect_chunks.py --policy        # the policy manual instead
 """
 
 from __future__ import annotations
@@ -20,6 +21,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from advisor.ingestion.chunker import DEFAULT_MAX_CHARS, chunk_document  # noqa: E402
 from advisor.ingestion.loaders import iter_ad_documents  # noqa: E402
+from advisor.ingestion.policy import chunk_policy, iter_policy_documents  # noqa: E402
+
+
+def show_policy(max_chars: int) -> int:
+    """Dump the policy manual's chunks. Short enough to print whole."""
+    for doc in iter_policy_documents():
+        chunks = chunk_policy(doc, max_chars=max_chars)
+        print(f"{doc.doc_id} rev {doc.revision} (effective {doc.effective_date}) "
+              f"— {len(chunks)} chunks\n")
+        for c in chunks:
+            procedure = c.extras.get("procedure", "")
+            print(f"--- {c.chunk_id}  ({len(c.text)} chars"
+                  f"{', ' + procedure if procedure else ''})")
+            print(c.text.strip()[:400], "\n")
+    return 0
 
 
 def main() -> int:
@@ -29,7 +45,12 @@ def main() -> int:
     ap.add_argument("--no-cache", action="store_true")
     ap.add_argument("--show", metavar="AD_NUMBER",
                     help="print every chunk of one AD and stop")
+    ap.add_argument("--policy", action="store_true",
+                    help="chunk the policy manual instead of the AD corpus")
     args = ap.parse_args()
+
+    if args.policy:
+        return show_policy(args.max_chars)
 
     docs = iter_ad_documents(use_cache=not args.no_cache, limit=args.limit)
 

@@ -261,7 +261,7 @@ def split_sections(text: str) -> list[tuple[str, str, int]]:
     return sections
 
 
-def _split_oversized(body: str, max_chars: int) -> list[str]:
+def split_oversized(body: str, max_chars: int) -> list[str]:
     """Split one long section at paragraph boundaries, then sentences if needed."""
     paragraphs = [p.strip() for p in body.split("\n\n") if p.strip()]
     if not paragraphs:
@@ -326,7 +326,7 @@ def chunk_document(doc: ADDocument,
                 ))
                 continue
 
-        parts = [body] if len(body) <= max_chars else _split_oversized(body, max_chars)
+        parts = [body] if len(body) <= max_chars else split_oversized(body, max_chars)
         slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
         seen_slugs[slug] += 1
         occurrence = seen_slugs[slug]
