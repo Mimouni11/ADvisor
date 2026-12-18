@@ -70,6 +70,15 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+# Tests needing the e5 model or a built index are marked "slow" and skipped by
+# default, so the everyday suite stays at ~2s and actually gets run.
+#   uv run pytest             everything fast
+#   uv run pytest -m slow     only the slow ones
+#   uv run pytest -m ""       all of them
+addopts = "-m 'not slow'"
+markers = [
+    "slow: needs the e5 model or a built index",
+]
 
 [tool.mypy]
 python_version = "3.12"

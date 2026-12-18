@@ -152,7 +152,7 @@ they occur in the corpus rather than being manufactured:
 | T-21b | Chunking cleanup before the index exists: appendices split off from the section that absorbed them, and the size cap made a real invariant | S | T-20 | **done** |
 | T-22 | Dense leg: encode chunks with `intfloat/e5-base-v2` (mind its `query:` / `passage:` prefixes), build the FAISS index, persist it with the chunk metadata alongside | M | T-21 | **done** |
 | T-22b | Index build is reproducible and incremental: re-running on new ADs does not rebuild everything; index version + corpus hash recorded. **Caveat from T-21:** supersedure is corpus-level, so a newly added AD can change an *existing* AD's `superseded_by` — an incremental build must re-stamp the ADs the newcomer supersedes, not only index the newcomer. A full rebuild of 660 docs is cheap, so full is the default until it isn't | S | T-22 | todo |
-| T-23 | Lexical leg, built from scratch: BM25 over the same chunks, persisted beside FAISS | M | T-22 | todo |
+| T-23 | Lexical leg, built from scratch: BM25 over the same chunks, persisted beside FAISS | M | T-22 | **done** |
 | T-23b | Exact-ID matching: regex for AD/SB/revision patterns (`2024-0123`, `ATR72-32-1089`, `R1`/`R2`) in the query, with a score boost when the pattern appears verbatim in a chunk | M | T-23 | todo |
 | T-24 | Merge the two candidate lists (decide and document the strategy: RRF or weighted score). **Evidence from T-22 points to RRF:** e5 cosine scores cluster in a narrow high band — 0.79 to 0.86 across hits ranging from a near-exact match to a loosely related one — so absolute thresholds are meaningless and weighted combination with unbounded BM25 scores would need arbitrary rescaling. RRF uses ranks and sidesteps both | M | T-23b | todo |
 | T-24b | Cross-encoder rerank with `cross-encoder/ms-marco-MiniLM-L-6-v2` over the merged candidates; k in / n out configurable | M | T-24 | todo |
@@ -229,6 +229,49 @@ silently drop every chunk of the other kind.
 
 The short-section merge path now uses `dataclasses.replace` instead of rebuilding the
 `Chunk` by hand, which had already dropped a field once.
+
+### T-23 findings
+
+**The hybrid justifies itself on one query.** `A320-57-1193` is an SB reference. The dense
+leg returns five chunks that all *look* like Airbus SB references — `A320-53-1542`,
+`A320-52-1203`, `A320-22-1153`, `A320-53-1292` — and **not one contains the bulletin
+asked for**. The embedding captures "this is an Airbus SB number" and discards which one,
+which is exactly the distinction the question turns on. BM25 ranks it first:
+`2019-0122::definitions`, reading "Group 1 aeroplanes do not have Airbus Service Bulletin
+(SB) A320-57-1193 embodied". Kept as a test that asserts the dense leg still fails — if it
+ever starts passing, the lexical leg is costing more than it buys and T-26 should say so.
+
+**The obvious case was the wrong one.** A bare serial number looks like what dense should
+fail on. It does not: `TS-2080` returns the appendix chunk containing it at rank 1. But
+hits 2–5 are other serial tables that do *not* contain it, and the spread is 0.839 to
+0.810 — dense is matching **the shape of a serial-number table, not the serial**. It got
+the right answer for a weak reason. BM25 ranks the same chunk first at 20.2 against 14.2, a
+real separation. Recorded as its own test, because "dense fails on exact tokens" is a
+plausible assumption that this corpus contradicts.
+
+That contradiction is further evidence for RRF at T-24: both legs can agree on the right
+chunk while only one is *confident*. Score-weighted merging reads 0.839-vs-0.810 as a
+near-tie; rank fusion reads two rank-1 agreements as strong.
+
+**The tokeniser emits compound identifiers whole and split.** `A320-57-1193` becomes
+`a320-57-1193`, `a320`, `57`, `1193`. The whole form separates `A320-57-1186` from
+`A320-57-1187` — the near-identical pair T-11 found, one character apart and both real.
+The parts keep a query written "A320 57 1193" from missing entirely.
+
+**No stopword list.** BM25's IDF already discounts common words, and a hand-written list is
+one more place a token that mattered gets dropped silently. "A" is a stopword, `A320` is
+not, and that line is not worth guessing at.
+
+**Tokens are persisted, not a pickled BM25 object**, which breaks silently when rank_bm25
+or Python moves. Rebuilding from tokens takes 1.2s for 5,574 documents — the whole lexical
+build is seconds, so unlike the dense leg it can be iterated on freely.
+
+**Loading refuses a lexical index out of step with the chunk file**, by count and by chunk
+order. If the legs drift, T-24 merges scores against the wrong passages and nothing about
+the output looks wrong.
+
+Slow tests moved from an `ADVISOR_SLOW_TESTS` environment variable to a pytest marker:
+`uv run pytest` skips them, `uv run pytest -m slow` runs them, `-m ""` runs everything.
 
 ### T-22 findings
 
@@ -486,10 +529,15 @@ and the policy manual into 32 clause-level chunks, all emitting the same `Chunk`
 same flat filter keys, so one index holds both. Metadata coverage is 97–99% on the fields
 retrieval filters on.
 
-T-22 is done: 5,574 chunks encode with `e5-base-v2` into a FAISS index that searches,
-filters and reports its own staleness. A known-item check — "broken rudder pedal rod" —
-returns 2010-0063-E's required-action chunk first. Next is T-23 (BM25 over the same
-chunks).
+T-22 and T-23 are done: both retrieval legs exist over the same 5,574 chunks. The dense
+leg encodes with `e5-base-v2` into FAISS (21 min on CPU); the lexical leg is BM25 built
+from the chunk records the dense build writes (1.2s), so the two provably index the same
+text in the same order and loading refuses them if they drift.
+
+The hybrid is already earning its place: dense cannot find SB `A320-57-1193` — it returns
+five other Airbus SB references instead — and BM25 ranks it first. That case is a test.
+
+Next is T-23b (exact-ID boosting), then T-24 (merge, with the evidence pointing to RRF).
 
 The two T-20 leftovers are closed: appendices are their own sections, and no chunk exceeds
 the cap. See the T-21b findings.

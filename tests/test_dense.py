@@ -6,13 +6,12 @@ a filter excludes what it should — is not the model's behaviour, and binding t
 suite to a 440 MB download would mean it stops being run.
 
 The one test that needs the real model is marked ``slow`` and skips unless
-ADVISOR_SLOW_TESTS is set.
+run with ``pytest -m slow``.
 """
 
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 
 import numpy as np
@@ -30,9 +29,7 @@ from advisor.retrieval.dense import (
     save_index,
 )
 
-slow = pytest.mark.skipif(
-    not os.environ.get("ADVISOR_SLOW_TESTS"),
-    reason="needs the e5 model; set ADVISOR_SLOW_TESTS=1")
+slow = pytest.mark.slow
 
 
 class StubEncoder:
