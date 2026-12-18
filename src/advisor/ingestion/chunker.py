@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from advisor.ingestion.loaders import ADDocument
@@ -41,6 +41,13 @@ _TITLE_ALTERNATION = "|".join(
     re.escape(t).replace(r"\ ", r"\s+") for t in SECTION_TITLES
 )
 RE_SECTION = re.compile(rf"\b({_TITLE_ALTERNATION})\s*:", re.I)
+
+# Appendices carry no colon, so RE_SECTION never saw them and they were swept
+# into whichever section came before — in practice Remarks, which ended up
+# holding reporting forms, figure captions and serial-number tables alongside
+# the actual remarks. They are real content (Appendix D of 2010-0164 is the list
+# of affected rudder serial numbers) so they are split off, not dropped.
+RE_APPENDIX = re.compile(r"^\s*(Appendix\s+[A-Z0-9]{1,3})\b\s*[-–—:]?", re.M)
 
 DEFAULT_MAX_CHARS = 1800
 DEFAULT_MIN_CHARS = 80
@@ -153,7 +160,41 @@ class Chunk:
     # for the same query and the wrong one can win.
     superseded: bool = False
     template: str = "unknown"
+
+    # T-21 filter fields, stamped from the document (see metadata.py). Flat, not
+    # nested, because they map one-to-one onto a LangChain Document.metadata
+    # dict — which is what FAISS filtering reads.
+    doc_type: str = "ad"
+    revision: str = ""
+    ata_chapter: str = ""
+    effective_date: str = ""
+    target: str = "unknown"
+    superseded_by: str = ""
+    emergency: bool = False
+
     extras: dict = field(default_factory=dict)
+
+    def metadata(self) -> dict:
+        """Everything a vector store filters on, flat. Text is not included."""
+        return {
+            "chunk_id": self.chunk_id,
+            "ad_number": self.ad_number,
+            "section": self.section,
+            "part": self.part,
+            "part_count": self.part_count,
+            "type_family": self.type_family,
+            "source_pdf": self.source_pdf,
+            "char_start": self.char_start,
+            "superseded": self.superseded,
+            "template": self.template,
+            "doc_type": self.doc_type,
+            "revision": self.revision,
+            "ata_chapter": self.ata_chapter,
+            "effective_date": self.effective_date,
+            "target": self.target,
+            "superseded_by": self.superseded_by,
+            "emergency": self.emergency,
+        }
 
     @property
     def is_split(self) -> bool:
@@ -257,15 +298,96 @@ def split_sections(text: str) -> list[tuple[str, str, int]]:
         body_end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
         body = text[body_start:body_end].strip()
         if body:
-            sections.append((name, body, body_start))
+            sections.extend(_split_off_appendices(name, body, body_start))
     return sections
 
 
+def _split_off_appendices(name: str, body: str,
+                          offset: int) -> list[tuple[str, str, int]]:
+    """Separate any trailing appendices from the section that absorbed them.
+
+    An appendix is its own document in miniature — a reporting form, a figure, a
+    table of affected serial numbers. Left inside Remarks it both buries the
+    remarks and makes one chunk out of two unrelated things.
+    """
+    matches = list(RE_APPENDIX.finditer(body))
+    if not matches:
+        return [(name, body, offset)]
+
+    out: list[tuple[str, str, int]] = []
+    lead = body[: matches[0].start()].strip()
+    if lead:
+        out.append((name, lead, offset))
+
+    for i, match in enumerate(matches):
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(body)
+        title = re.sub(r"\s+", " ", match.group(1)).strip().title()
+        part = body[match.end(): end].strip()
+        if part:
+            out.append((title, part, offset + match.start()))
+    return out
+
+
+_CAPTION_CHARS = 60
+
+
+def _glue_captions(paragraphs: list[str]) -> list[str]:
+    """Attach a short heading paragraph to the block it introduces.
+
+    "Table 1 – Affected MSN" on its own line is a caption, not a passage. Split
+    away from its table it becomes a 34-character chunk saying nothing, while the
+    MSN table it names loses the only words that said what the numbers are.
+    """
+    out: list[str] = []
+    pending = ""
+    for para in paragraphs:
+        if len(para) <= _CAPTION_CHARS and not para.endswith("."):
+            pending = f"{pending} {para}".strip() if pending else para
+            continue
+        out.append(f"{pending}\n{para}" if pending else para)
+        pending = ""
+    if pending:
+        # A trailing caption with nothing after it: keep it rather than drop it.
+        if out:
+            out[-1] = f"{out[-1]}\n{pending}"
+        else:
+            out.append(pending)
+    return out
+
+
+def _hard_wrap(text: str, max_chars: int) -> list[str]:
+    """Last resort: break at word boundaries.
+
+    Appendix tables and serial-number lists have no sentence ends at all — one
+    runs to 7,069 characters. Left whole, the encoder truncates at 512 tokens and
+    the tail of the list is simply never embedded, silently. A serial number that
+    falls off the end is a serial number the system cannot find.
+    """
+    words = text.split()
+    parts: list[str] = []
+    buf = ""
+    for word in words:
+        if buf and len(buf) + len(word) + 1 > max_chars:
+            parts.append(buf)
+            buf = word
+        else:
+            buf = f"{buf} {word}".strip()
+    if buf:
+        parts.append(buf)
+    return parts or [text]
+
+
 def split_oversized(body: str, max_chars: int) -> list[str]:
-    """Split one long section at paragraph boundaries, then sentences if needed."""
+    """Split one long section: paragraphs, then sentences, then words.
+
+    Returns parts each at most ``max_chars``. The caller must subtract whatever
+    prefix it adds afterwards — see ``chunk_document``, where the "Section: "
+    label used to push finished chunks a few characters over the cap.
+    """
     paragraphs = [p.strip() for p in body.split("\n\n") if p.strip()]
     if not paragraphs:
         paragraphs = [body]
+    paragraphs = _glue_captions(paragraphs)
 
     parts: list[str] = []
     current = ""
@@ -278,7 +400,14 @@ def split_oversized(body: str, max_chars: int) -> list[str]:
             sentences = re.split(r"(?<=[.;])\s+(?=[A-Z(])", para)
             buf = ""
             for sentence in sentences:
-                if buf and len(buf) + len(sentence) + 1 > max_chars:
+                # A single sentence over the limit cannot be packed anywhere:
+                # wrap it on words rather than emit it oversized.
+                if len(sentence) > max_chars:
+                    if buf:
+                        parts.append(buf)
+                        buf = ""
+                    parts.extend(_hard_wrap(sentence, max_chars))
+                elif buf and len(buf) + len(sentence) + 1 > max_chars:
                     parts.append(buf)
                     buf = sentence
                 else:
@@ -295,10 +424,32 @@ def split_oversized(body: str, max_chars: int) -> list[str]:
     return parts
 
 
+def stamp_of(metadata) -> dict:
+    """The filter fields a ``DocumentMetadata`` contributes to a Chunk.
+
+    ``type_family`` is excluded: the chunkers already set it from the document,
+    and the policy chunker sets "all", which the metadata layer must not undo.
+    """
+    if metadata is None:
+        return {}
+    # "superseded" is left out too: the chunkers set it from the document, and
+    # passing it here as well would be a duplicate keyword.
+    fields = ("doc_type", "revision", "ata_chapter", "effective_date",
+              "target", "superseded_by", "emergency")
+    return {f: getattr(metadata, f) for f in fields if hasattr(metadata, f)}
+
+
 def chunk_document(doc: ADDocument,
                    max_chars: int = DEFAULT_MAX_CHARS,
-                   min_chars: int = DEFAULT_MIN_CHARS) -> list[Chunk]:
-    """Chunk one AD. Sections stay whole unless they exceed ``max_chars``."""
+                   min_chars: int = DEFAULT_MIN_CHARS,
+                   metadata=None) -> list[Chunk]:
+    """Chunk one AD. Sections stay whole unless they exceed ``max_chars``.
+
+    ``metadata`` is a ``DocumentMetadata`` (see ``metadata.py``), stamped onto
+    every chunk. Left out, the filter fields keep their defaults and the chunks
+    are still valid — just unfilterable, which is how T-20 produced them.
+    """
+    stamp = stamp_of(metadata)
     text = _normalise(doc.text)
     chunks: list[Chunk] = []
     source = Path(doc.source_pdf).name if doc.source_pdf else ""
@@ -311,22 +462,32 @@ def chunk_document(doc: ADDocument,
         if len(body) < min_chars and name != "Header":
             # Too short to retrieve on its own; attach it to the previous chunk so
             # nothing is dropped. "Effective Date: 12 May 2024" is typical.
-            if chunks:
+            #
+            # Unless that would burst the cap. Merging into an already full chunk
+            # is what produced the last oversized chunks in the corpus; a short
+            # standalone chunk is the lesser evil, and the effective date is in
+            # the metadata either way.
+            merged_len = (len(chunks[-1].text) + len(name) + len(body) + 4
+                          if chunks else 0)
+            if chunks and merged_len <= max_chars:
                 previous = chunks.pop()
-                merged = f"{previous.text}\n\n{name}: {body}"
-                chunks.append(Chunk(
-                    chunk_id=previous.chunk_id, text=merged,
-                    ad_number=previous.ad_number, section=previous.section,
-                    part=previous.part, part_count=previous.part_count,
-                    type_family=previous.type_family, source_pdf=previous.source_pdf,
-                    char_start=previous.char_start,
-                    superseded=previous.superseded, template=previous.template,
+                # replace() copies every field, so a field added later cannot be
+                # silently dropped here — which is how the merge path lost the
+                # superseded flag once already.
+                chunks.append(replace(
+                    previous,
+                    text=f"{previous.text}\n\n{name}: {body}",
                     extras={**previous.extras, "merged_sections":
                             [*previous.extras.get("merged_sections", []), name]},
                 ))
                 continue
 
-        parts = [body] if len(body) <= max_chars else split_oversized(body, max_chars)
+        # Every part is prefixed with "Section: " below, so the split budget has
+        # to allow for it. Without this the finished chunk lands a few characters
+        # over the cap — which is why chunks of 1806 and 1809 existed against a
+        # limit of 1800.
+        budget = max_chars if name == "Header" else max_chars - len(name) - 2
+        parts = [body] if len(body) <= budget else split_oversized(body, budget)
         slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
         seen_slugs[slug] += 1
         occurrence = seen_slugs[slug]
@@ -346,5 +507,6 @@ def chunk_document(doc: ADDocument,
                 char_start=offset,
                 superseded=doc.is_superseded,
                 template=doc.template,
+                **stamp,
             ))
     return chunks

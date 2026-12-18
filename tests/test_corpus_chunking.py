@@ -173,6 +173,38 @@ def _body(chunk) -> str:
 
 
 @requires_corpus
+def test_no_chunk_exceeds_the_cap(chunked):
+    """The cap is an invariant, not a target.
+
+    e5-base-v2 truncates at 512 tokens. An oversized chunk is not merely large —
+    its tail is never embedded, silently. The worst offenders were appendix
+    serial-number tables, one of 7,069 characters, where the dropped tail is a
+    list of affected serial numbers the system then cannot find.
+    """
+    offenders = [(c.chunk_id, len(c.text))
+                 for _, chunks in chunked for c in chunks
+                 if len(c.text) > DEFAULT_MAX_CHARS]
+    assert not offenders, f"{len(offenders)} chunks over the cap: {offenders[:5]}"
+
+
+@requires_corpus
+def test_appendices_are_split_off_from_the_section_before_them(chunked):
+    """An appendix carries no colon, so the section regex never saw it and it was
+    swept into whichever section preceded it — in practice Remarks, which then
+    held reporting forms and serial-number tables alongside real remarks."""
+    appendices = [c for _, chunks in chunked for c in chunks
+                  if c.section.lower().startswith("appendix")]
+    assert appendices, "no appendix chunks — did RE_APPENDIX stop matching?"
+
+    for _, chunks in chunked:
+        for chunk in chunks:
+            if chunk.section == "Remarks":
+                # A stray "Appendix D" heading inside Remarks means the split missed.
+                assert not re.search(r"^\s*Appendix\s+[A-Z0-9]{1,3}\b",
+                                     chunk.text, re.M), chunk.chunk_id
+
+
+@requires_corpus
 def test_supersedure_prose_survives_the_watermark_strip(chunked):
     """Removing the all-caps watermark must not touch supersedure history.
 
@@ -237,13 +269,14 @@ def test_chunk_ids_are_unique_across_the_sample(chunked):
 
 
 @requires_corpus
-def test_chunks_respect_the_size_limit(chunked):
-    # A split can overshoot slightly when a single sentence is long; a large
-    # overshoot means the splitter failed to find a boundary.
-    too_big = [(doc.ad_number, c.chunk_id, len(c.text))
-               for doc, chunks in chunked for c in chunks
-               if len(c.text) > DEFAULT_MAX_CHARS * 1.25]
-    assert not too_big, f"chunks far over the limit: {too_big[:5]}"
+def test_chunks_are_not_degenerately_small(chunked):
+    """The cap itself is asserted in test_no_chunk_exceeds_the_cap. This guards
+    the other end: splitting that produces slivers would mean a boundary rule
+    firing on something that is not a boundary."""
+    slivers = [(c.chunk_id, len(c.text))
+               for _, chunks in chunked for c in chunks
+               if c.is_split and len(c.text) < 40]
+    assert not slivers, f"split produced slivers: {slivers[:5]}"
 
 
 @requires_corpus

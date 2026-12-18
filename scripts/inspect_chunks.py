@@ -7,6 +7,7 @@ Usage:
     python scripts/inspect_chunks.py --show 2020-0227R1   # dump one AD's chunks
     python scripts/inspect_chunks.py --no-cache      # force re-parsing the PDFs
     python scripts/inspect_chunks.py --policy        # the policy manual instead
+    python scripts/inspect_chunks.py --metadata      # field coverage across the corpus
 """
 
 from __future__ import annotations
@@ -38,6 +39,35 @@ def show_policy(max_chars: int) -> int:
     return 0
 
 
+def show_metadata(limit: int) -> int:
+    """Report per-field extraction coverage. Coverage measured, not assumed."""
+    from advisor.ingestion.metadata import (  # noqa: PLC0415
+        build_supersedure_map, extract_ad_metadata)
+
+    docs = list(iter_ad_documents(limit=limit))
+    supersedure = build_supersedure_map(docs)
+    metas = [extract_ad_metadata(d, supersedure) for d in docs]
+    total = len(metas) or 1
+
+    print(f"{total} ADs, supersedure map {len(supersedure)} entries\n")
+    for name in ("ata_chapter", "effective_date", "revision", "superseded_by"):
+        filled = sum(1 for m in metas if getattr(m, name))
+        print(f"  {name:<16} {filled:>4}  ({filled / total:.0%})")
+    print(f"  {'emergency':<16} {sum(1 for m in metas if m.emergency):>4}")
+
+    print("\n  target")
+    for value, count in Counter(m.target for m in metas).most_common():
+        print(f"    {value:<14} {count:>4}  ({count / total:.0%})")
+
+    superseded = [m for m in metas if m.superseded]
+    named = [m for m in superseded if m.superseded_by]
+    if superseded:
+        print(f"\n  superseded ADs {len(superseded)}, replacement named for "
+              f"{len(named)} ({len(named) / len(superseded):.0%}); the rest point "
+              f"outside the corpus")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=0)
@@ -47,10 +77,14 @@ def main() -> int:
                     help="print every chunk of one AD and stop")
     ap.add_argument("--policy", action="store_true",
                     help="chunk the policy manual instead of the AD corpus")
+    ap.add_argument("--metadata", action="store_true",
+                    help="report metadata field coverage and stop")
     args = ap.parse_args()
 
     if args.policy:
         return show_policy(args.max_chars)
+    if args.metadata:
+        return show_metadata(args.limit)
 
     docs = iter_ad_documents(use_cache=not args.no_cache, limit=args.limit)
 

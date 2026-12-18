@@ -73,11 +73,13 @@ it, and T-26 measures whether it works. The test set should stay roughly even ac
 two types rather than following the corpus ratio, or ATR failures hide in a small sample.
 
 Supersession status is visible in the EASA filename
-(`easa_ad_2006_0219_R2_superseded.pdf`). **Confirmed unambiguous in T-20** and no longer
-needs corroboration from the document text: across all 979 downloaded AD numbers, 337 are
-marked superseded and 638 are not; only 4 carry both a marked and an unmarked file, and in
-each of those the unmarked one is an attachment (an AFM Temporary Revision), not a competing
-revision. Of the 660 ingested ADs, 254 are superseded (222 A320, 32 ATR 72) — they are kept
+(`easa_ad_2006_0219_R2_superseded.pdf`), on 337 of the 979 downloaded AD numbers.
+**Necessary but not sufficient — T-20 got this wrong and T-21 corrected it.** T-20 recorded
+the filename as unambiguous and needing no corroboration from the text. It is not: AD
+2008-0227-E carries a single unmarked file, yet AD 2008-0228-E states "This AD supersedes
+EASA AD 2008-0227-E". The filename and the `Supersedure:` field are two independent sources
+and `superseded` is the OR of them — 256 by filename, 257 once the field is read. Those
+ADs are kept
 and flagged, not dropped, because "AD X was superseded by Y" is the correct answer to a
 question about X, and deleting X turns that into a false "no such AD".
 
@@ -146,9 +148,10 @@ they occur in the corpus rather than being manufactured:
 |----|------|------|------------|--------|
 | T-20 | Loader + section chunker for AD text (text chunks only, never parsed into a table) | M | T-10 | **done** |
 | T-20b | Policy loader + markdown chunker for `data/policy/` — different structure entirely (YAML front matter, `##` headings), so `chunker.py` does not apply | S | T-13 | **done** |
-| T-21 | Metadata extraction per chunk: type, AD/SB number, revision, ATA, issue date, status, target, family | M | T-20 | todo |
+| T-21 | Metadata extraction per chunk: type, AD/SB number, revision, ATA, issue date, status, target, family | M | T-20 | **done** |
+| T-21b | Chunking cleanup before the index exists: appendices split off from the section that absorbed them, and the size cap made a real invariant | S | T-20 | **done** |
 | T-22 | Dense leg: encode chunks with `intfloat/e5-base-v2` (mind its `query:` / `passage:` prefixes), build the FAISS index, persist it with the chunk metadata alongside | M | T-21 | todo |
-| T-22b | Index build is reproducible and incremental: re-running on new ADs does not rebuild everything; index version + corpus hash recorded | S | T-22 | todo |
+| T-22b | Index build is reproducible and incremental: re-running on new ADs does not rebuild everything; index version + corpus hash recorded. **Caveat from T-21:** supersedure is corpus-level, so a newly added AD can change an *existing* AD's `superseded_by` — an incremental build must re-stamp the ADs the newcomer supersedes, not only index the newcomer. A full rebuild of 660 docs is cheap, so full is the default until it isn't | S | T-22 | todo |
 | T-23 | Lexical leg, built from scratch: BM25 over the same chunks, persisted beside FAISS | M | T-22 | todo |
 | T-23b | Exact-ID matching: regex for AD/SB/revision patterns (`2024-0123`, `ATR72-32-1089`, `R1`/`R2`) in the query, with a score boost when the pattern appears verbatim in a chunk | M | T-23 | todo |
 | T-24 | Merge the two candidate lists (decide and document the strategy: RRF or weighted score) | M | T-23b | todo |
@@ -164,6 +167,98 @@ It needs the exact-reference test queries, so it waits on T-54.
 T-13 and T-24, but no task between them turned the policy markdown into chunks — so without
 T-20b, `search_policy` would have shipped against an empty index. Done alongside T-20 in the
 same branch.
+
+### T-21 findings
+
+Coverage over the 660 ingested ADs:
+
+| Field | Coverage | Note |
+|---|---|---|
+| `effective_date` | 656 (99%) | see below |
+| `ata_chapter` | 642 (97%) | `ATA 27` in the header |
+| `target` | 646 (98%) resolved | aircraft 577, engine 49, appliance 20, unknown 14 |
+| `superseded_by` | 200 of 257 superseded (78%) | the rest point outside the corpus |
+| `revision` | 144 (22%) | R1 115, R2 22, R3 4, R4 1, R1-CN 2 — the rest are initial issues |
+| `emergency` | 19 | `-E` suffix |
+
+**The effective date is not where the label is.** A naive pattern anchored on
+`Effective Date:` reaches only 81%, because a revised AD lists two dates and neither
+follows the label directly:
+
+```
+Effective Date: Revision 1: 14 October 2010  Original issue: 19 August 2009
+```
+
+Taking the *first* date in the window reaches 99%, and it takes the revision's date —
+which is the one that counts, since §7.1 plans only off the current revision. Just 4 ADs
+in the corpus carry no effective date at all.
+
+**`target` comes from `Type/Model designation(s)`**, present in 99% of ADs. Engine is
+tested before aircraft, because an engine AD names the aircraft the engine is installed
+on. Appliances are identified by `ETSO approval` where aircraft carry a `TCDS Number`.
+Ambiguous and missing cases are labelled `unknown` (17, 2.6%) rather than guessed.
+
+**There is no propeller AD.** Exactly one AD in 660 mentions a propeller at all. The
+fleet schema keeps propellers with their own serials and counters — real aircraft have
+them — but no propeller query can be built from real data, so T-54 should not attempt one.
+
+**Two bugs surfaced, both silent.**
+
+*The loader picked the wrong PDF.* An AD record can carry more than one file, and the loader
+took them alphabetically — so AD 2013-0022 and AD 2012-0264-E resolved to
+`__AFM_TR286.pdf`, an Airplane Flight Manual Temporary Revision attached to the record. The
+corpus held an AFM page under an AD number, with no Applicability and no required actions.
+AD 2020-0133 escaped only because `EASA_AD...` sorts before `TA_8077...`. Nothing failed:
+the chunker chunks whatever text it is handed. `_pick_ad_pdf` now prefers the file EASA
+names `easa_ad_YYYY_NNNN`, and a test pins it in both orderings.
+
+*The superseded flag was incomplete* — see the correction in the T-01 findings above. It was
+the metadata cross-check between filename and `Supersedure:` field that exposed both: two
+sources disagreeing is a signal, which is why they are not collapsed into one.
+
+**Supersedure forces a two-pass build**, and this is a property of the data, not the code:
+a superseded AD's own field reads `None`, because it was written before its replacement
+existed. Only the newer AD names the link, pointing backwards. The consequence for T-22b
+is recorded in its row.
+
+**Fields are flat on `Chunk`, not nested.** They map one-to-one onto a LangChain
+`Document.metadata` dict, which is what FAISS filtering reads; a nested object would be
+flattened again at index time. `Chunk.metadata()` returns that dict, and a test asserts
+AD and policy chunks expose identical keys — differing keys would make one filter
+silently drop every chunk of the other kind.
+
+The short-section merge path now uses `dataclasses.replace` instead of rebuilding the
+`Chunk` by hand, which had already dropped a field once.
+
+### T-21b findings
+
+**Both T-20 leftovers turned out to be one problem.** Of the 188 oversized chunks, 112 were
+in `Remarks` — and they were appendix tables. An appendix carries no colon, so the section
+regex never saw it and it was swept into whichever section came before.
+
+Four distinct causes, each silent:
+
+1. **Appendices had no section of their own.** `Appendix D` of 2010-0164 is the list of
+   affected rudder serial numbers — real, retrievable content — sitting inside a `Remarks`
+   chunk next to a reporting form and a figure caption. Now split off: 500 appendix chunks.
+2. **No fallback below sentence level.** A serial-number table has no sentence ends at all,
+   so `split_oversized` emitted it whole — one chunk of 7,069 characters. `e5-base-v2`
+   truncates at 512 tokens, so its tail would never have been embedded: serial numbers
+   present in the corpus that the system could not find. Word-boundary wrapping added.
+3. **The section label was outside the size budget.** `"Required Action(s) and Compliance
+   Time(s): "` is added *after* splitting, which is why chunks of 1806 and 1809 existed
+   against a cap of 1800.
+4. **Merging a short section could burst the cap.** The last three offenders were all an
+   `Effective Date` merged into an already-full chunk. It now merges only if it fits; the
+   date is in the metadata either way.
+
+Splitting then exposed a fifth: four appendix **captions** became their own chunks —
+`Appendix 1: Table 1 – Affected MSN`, 34 characters — while the table they named lost the
+only words saying what its numbers were. A short paragraph that does not end in a full stop
+is a heading, and now travels with the block beneath it.
+
+**Result:** 5,542 chunks, mean 773, **max exactly 1800, zero oversized, zero slivers**, no
+boilerplate survivors, no duplicate ids.
 
 ### T-20b findings
 
@@ -341,11 +436,13 @@ same argument and should be done either way.
 T-13 (policy MPM-AD rev 3), T-14 (fleet schema), T-15 (10-aircraft fleet, validates
 clean). Dropped: T-02, T-12.
 
-**Phase 2 has started.** T-20 and T-20b are done: 660 ADs chunk into 5,317 passages and the
-policy manual into 32 clause-level chunks, all emitting the same `Chunk` so one index holds
-both. No boilerplate survivors, no duplicate ids, tested against the real corpus. Next is
-T-21 (metadata extraction), which inherits two open calls from T-20 — what to do with
-appendices, and building the forward supersedure map.
+**Phase 2 is underway.** T-20, T-20b and T-21 are done: 660 ADs chunk into 5,317 passages
+and the policy manual into 32 clause-level chunks, all emitting the same `Chunk` with the
+same flat filter keys, so one index holds both. Metadata coverage is 97–99% on the fields
+retrieval filters on. Next is T-22 (FAISS).
+
+The two T-20 leftovers are closed: appendices are their own sections, and no chunk exceeds
+the cap. See the T-21b findings.
 
 ### The fleet's anchors (T-15)
 

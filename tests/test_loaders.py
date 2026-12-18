@@ -4,12 +4,45 @@ from __future__ import annotations
 
 import json
 
+from pathlib import Path
+
 from advisor.ingestion.loaders import (
     RE_EASA_AD,
     _cache_is_valid,
     _language_of,
+    _pick_ad_pdf,
     load_ad_document,
 )
+
+
+def test_the_directive_is_picked_over_its_attachments():
+    """An AD record can carry more than one file. Only one is the directive.
+
+    Taking the alphabetically first file made AD 2013-0022 resolve to
+    "2013-0022__AFM_TR286.pdf" — an Airplane Flight Manual Temporary Revision
+    attached to the record — so the corpus held an AFM page under an AD number,
+    with none of the AD's requirements and no "superseded" in its name. Nothing
+    failed: the chunker chunks whatever text it is given.
+    """
+    attachment = Path("data/raw/ad/a320/2013-0022__AFM_TR286.pdf")
+    directive = Path("data/raw/ad/a320/2013-0022__easa_ad_2013_0022_superseded.pdf")
+
+    # In either order, and whichever sorts first.
+    assert _pick_ad_pdf([attachment, directive]) == directive
+    assert _pick_ad_pdf([directive, attachment]) == directive
+
+
+def test_other_attachment_shapes_are_recognised_too():
+    directive = Path("data/raw/ad/a320/2020-0133__EASA_AD_2020_0133_superseded.pdf")
+    annex = Path("data/raw/ad/a320/2020-0133__TA_80774334_003_2020_is_3.pdf")
+    assert _pick_ad_pdf([annex, directive]) == directive
+
+
+def test_a_single_file_is_used_whatever_it_is_called():
+    """Most records have one file, and some are named unusually. A record must
+    never be dropped just because its only file fails the preference test."""
+    odd = Path("data/raw/ad/a320/2024-0001__something_unexpected.pdf")
+    assert _pick_ad_pdf([odd]) == odd
 
 
 def write_pdf_like(path, content=b"%PDF-1.4 fake"):

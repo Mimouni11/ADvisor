@@ -71,16 +71,36 @@ class ADDocument:
     def is_superseded(self) -> bool:
         """Whether EASA has replaced this AD with a newer one.
 
-        Taken from the filename, which EASA marks. Checked across all 979
-        downloaded AD numbers: 337 superseded, 638 not, and only 4 carry both a
-        marked and an unmarked file — in each case the unmarked one is an
-        attachment (an AFM Temporary Revision), not a competing revision. So the
-        signal is unambiguous and needs no corroboration from the document text.
+        Taken from the filename, which EASA marks on 337 of 979 downloaded AD
+        numbers. **Necessary but not sufficient:** AD 2008-0227-E is unmarked,
+        yet AD 2008-0228-E says "This AD supersedes EASA AD 2008-0227-E". The
+        filename is one of two sources; ``metadata.extract_ad_metadata`` ORs
+        this with the corpus-wide supersedure map, and that result is what
+        retrieval filters on. Prefer ``DocumentMetadata.superseded`` over this.
         """
         return "superseded" in self.source_pdf.name.lower()
 
     # Former name, kept so existing callers do not break.
     is_superseded_by_filename = is_superseded
+
+
+# The AD's own PDF is named by EASA as "easa_ad_YYYY_NNNN[...]". Anything else
+# attached to the same record is supporting material: an AFM Temporary Revision,
+# a type-certificate annex. Those are not the directive.
+_RE_AD_FILENAME = re.compile(r"^(?:easa[_-])?ad[_-]?\d{4}[_-]\d{4}", re.I)
+
+
+def _pick_ad_pdf(pdfs: list[Path]) -> Path:
+    """Choose the directive itself from the files attached to one AD record.
+
+    Only a handful of records carry more than one file, but picking wrong is
+    silent: the chunker happily chunks an AFM page, and the AD's actual
+    requirements never enter the index.
+    """
+    for pdf in pdfs:
+        if _RE_AD_FILENAME.match(pdf.name.split("__", 1)[-1]):
+            return pdf
+    return pdfs[0]
 
 
 def _sidecar(cache_dir: Path, pdf: Path) -> Path:
@@ -172,15 +192,24 @@ def iter_ad_documents(ad_dirs: tuple[Path, ...] | list[Path] = DEFAULT_AD_DIRS,
     for directory in ad_dirs:
         if not directory.exists():
             continue
+
+        # Group first, then choose. Taking the alphabetically first file made
+        # AD 2013-0022 resolve to "2013-0022__AFM_TR286.pdf" — an Airplane Flight
+        # Manual Temporary Revision attached to the AD, not the AD. The corpus
+        # then held an AFM page under an AD number.
+        candidates: dict[str, list[Path]] = {}
         for pdf in sorted(directory.glob("*.pdf")):
             if easa_only and not RE_EASA_AD.match(pdf.name):
                 continue
             if english_only and _language_of(pdf) == "fr":
                 continue
-            ad_number = pdf.name.split("__")[0]
+            candidates.setdefault(pdf.name.split("__")[0], []).append(pdf)
+
+        for ad_number in sorted(candidates):
             if ad_number in seen:
                 continue
-            doc = load_ad_document(pdf, cache_dir, use_cache)
+            doc = load_ad_document(
+                _pick_ad_pdf(candidates[ad_number]), cache_dir, use_cache)
             if doc is None:
                 continue
             seen.add(ad_number)
