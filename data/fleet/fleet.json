@@ -1,0 +1,296 @@
+{
+  "registry_version": "1.0",
+  "as_of": "2026-12-01",
+  "source": "synthetic",
+  "aircraft": [
+    {
+      "tail_number": "TS-IMA",
+      "type_family": "ATR 72",
+      "model": "ATR 72-212A",
+      "msn": 901,
+      "manufacturer": "ATR",
+      "operator": "Example MRO customer",
+      "date_of_manufacture": "2010-03-18",
+      "status": "in_service",
+      "counters": {
+        "flight_hours": 28450.5,
+        "cycles": 31204,
+        "as_of": "2026-12-01",
+        "avg_fh_per_month": 185.0,
+        "avg_cycles_per_month": 210.0
+      },
+      "engines": [
+        { "position": "1", "manufacturer": "Pratt & Whitney Canada", "model": "PW127M", "serial": "PCE-RA0412", "time_since_new_hours": 14220.0, "cycles_since_new": 15880, "installed_date": "2021-06-02" },
+        { "position": "2", "manufacturer": "Pratt & Whitney Canada", "model": "PW127M", "serial": "PCE-RA0587", "time_since_new_hours": 9870.0, "cycles_since_new": 10944, "installed_date": "2023-02-14" }
+      ],
+      "propellers": [
+        { "position": "1", "manufacturer": "Hamilton Sundstrand", "model": "568F-1", "serial": "FR20100412", "time_since_new_hours": 28450.5, "cycles_since_new": 31204, "installed_date": "2010-03-18" },
+        { "position": "2", "manufacturer": "Hamilton Sundstrand", "model": "568F-1", "serial": "FR20100418", "time_since_new_hours": 18030.0, "cycles_since_new": 19770, "installed_date": "2018-09-30" }
+      ],
+      "mods_embodied": [],
+      "sbs_embodied": [
+        { "sb_reference": "ATR72-26-1027", "revision": "02", "embodied_date": "2019-11-04", "embodied_at_flight_hours": 19880.0, "embodied_at_cycles": 21640 }
+      ],
+      "compliance_records": [
+        { "ad_reference": "2010-0063-E", "action": "inspection", "action_date": "2026-04-12", "at_flight_hours": 26990.0, "at_cycles": 29610, "result": "no_finding", "notes": "MSN 901 is named in the applicability list of this AD." }
+      ]
+    },
+
+    {
+      "tail_number": "TS-IMB",
+      "type_family": "ATR 72",
+      "model": "ATR 72-212A",
+      "msn": 905,
+      "manufacturer": "ATR",
+      "operator": "Example MRO customer",
+      "date_of_manufacture": "2010-07-22",
+      "status": "in_service",
+      "counters": {
+        "flight_hours": 27110.0,
+        "cycles": 29860,
+        "as_of": "2026-12-01",
+        "avg_fh_per_month": 178.0,
+        "avg_cycles_per_month": 198.0
+      },
+      "engines": [
+        { "position": "1", "manufacturer": "Pratt & Whitney Canada", "model": "PW127M", "serial": "PCE-RA0631", "time_since_new_hours": 12050.0, "cycles_since_new": 13320, "installed_date": "2022-04-19" },
+        { "position": "2", "manufacturer": "Pratt & Whitney Canada", "model": "PW127M", "serial": "PCE-RA0644", "time_since_new_hours": 11640.0, "cycles_since_new": 12910, "installed_date": "2022-08-03" }
+      ],
+      "propellers": [
+        { "position": "1", "manufacturer": "Hamilton Sundstrand", "model": "568F-1", "serial": "FR20100701", "time_since_new_hours": 27110.0, "cycles_since_new": 29860, "installed_date": "2010-07-22" },
+        { "position": "2", "manufacturer": "Hamilton Sundstrand", "model": "568F-1", "serial": "FR20100706", "time_since_new_hours": 27110.0, "cycles_since_new": 29860, "installed_date": "2010-07-22" }
+      ],
+      "mods_embodied": [],
+      "sbs_embodied": [],
+      "compliance_records": []
+    },
+
+    {
+      "tail_number": "TS-IMC",
+      "type_family": "ATR 72",
+      "model": "ATR 72-212A",
+      "msn": 1200,
+      "manufacturer": "ATR",
+      "operator": "Example MRO customer",
+      "date_of_manufacture": "2014-09-11",
+      "status": "in_service",
+      "counters": {
+        "flight_hours": 19420.0,
+        "cycles": 21050,
+        "as_of": "2026-12-01",
+        "avg_fh_per_month": 192.0,
+        "avg_cycles_per_month": 205.0
+      },
+      "engines": [
+        { "position": "1", "manufacturer": "Pratt & Whitney Canada", "model": "PW127M", "serial": "PCE-RA1180", "time_since_new_hours": 8900.0, "cycles_since_new": 9640, "installed_date": "2023-05-30" },
+        { "position": "2", "manufacturer": "Pratt & Whitney Canada", "model": "PW127M", "serial": "PCE-RA1192", "time_since_new_hours": 19420.0, "cycles_since_new": 21050, "installed_date": "2014-09-11" }
+      ],
+      "propellers": [
+        { "position": "1", "manufacturer": "Hamilton Sundstrand", "model": "568F-1", "serial": "FR20140911", "time_since_new_hours": 19420.0, "cycles_since_new": 21050, "installed_date": "2014-09-11" },
+        { "position": "2", "manufacturer": "Hamilton Sundstrand", "model": "568F-1", "serial": "FR20140915", "time_since_new_hours": 19420.0, "cycles_since_new": 21050, "installed_date": "2014-09-11" }
+      ],
+      "mods_embodied": [],
+      "sbs_embodied": [],
+      "compliance_records": [
+        { "ad_reference": "2020-0227R1", "action": "repetitive", "action_date": "2026-01-20", "at_flight_hours": 17290.0, "at_cycles": 18760, "result": "no_finding", "notes": "MSN 1200 is inside the 1165-1627 range and mod 10052 is not embodied, so this AD applies. Reference point for the next repetitive interval." }
+      ]
+    },
+
+    {
+      "tail_number": "TS-IMD",
+      "type_family": "ATR 72",
+      "model": "ATR 72-212A",
+      "msn": 1589,
+      "manufacturer": "ATR",
+      "operator": "Example MRO customer",
+      "date_of_manufacture": "2019-02-26",
+      "status": "in_service",
+      "counters": {
+        "flight_hours": 11870.0,
+        "cycles": 12940,
+        "as_of": "2026-12-01",
+        "avg_fh_per_month": 170.0,
+        "avg_cycles_per_month": 186.0
+      },
+      "engines": [
+        { "position": "1", "manufacturer": "Pratt & Whitney Canada", "model": "PW127M", "serial": "PCE-RA1588", "time_since_new_hours": 11870.0, "cycles_since_new": 12940, "installed_date": "2019-02-26" },
+        { "position": "2", "manufacturer": "Pratt & Whitney Canada", "model": "PW127M", "serial": "PCE-RA1590", "time_since_new_hours": 11870.0, "cycles_since_new": 12940, "installed_date": "2019-02-26" }
+      ],
+      "propellers": [
+        { "position": "1", "manufacturer": "Hamilton Sundstrand", "model": "568F-1", "serial": "FR20190226", "time_since_new_hours": 11870.0, "cycles_since_new": 12940, "installed_date": "2019-02-26" },
+        { "position": "2", "manufacturer": "Hamilton Sundstrand", "model": "568F-1", "serial": "FR20190228", "time_since_new_hours": 11870.0, "cycles_since_new": 12940, "installed_date": "2019-02-26" }
+      ],
+      "mods_embodied": [],
+      "sbs_embodied": [],
+      "compliance_records": []
+    },
+
+    {
+      "tail_number": "TS-IME",
+      "type_family": "ATR 72",
+      "model": "ATR 72-212A",
+      "msn": 1400,
+      "manufacturer": "ATR",
+      "operator": "Example MRO customer",
+      "date_of_manufacture": "2016-11-08",
+      "status": "in_service",
+      "counters": {
+        "flight_hours": 15630.0,
+        "cycles": 17120,
+        "as_of": "2026-12-01",
+        "avg_fh_per_month": 181.0,
+        "avg_cycles_per_month": 196.0
+      },
+      "engines": [
+        { "position": "1", "manufacturer": "Pratt & Whitney Canada", "model": "PW127M", "serial": "PCE-RA1399", "time_since_new_hours": 15630.0, "cycles_since_new": 17120, "installed_date": "2016-11-08" },
+        { "position": "2", "manufacturer": "Pratt & Whitney Canada", "model": "PW127M", "serial": "PCE-RA1401", "time_since_new_hours": 7210.0, "cycles_since_new": 7980, "installed_date": "2024-01-17" }
+      ],
+      "propellers": [
+        { "position": "1", "manufacturer": "Hamilton Sundstrand", "model": "568F-1", "serial": "FR20161108", "time_since_new_hours": 15630.0, "cycles_since_new": 17120, "installed_date": "2016-11-08" },
+        { "position": "2", "manufacturer": "Hamilton Sundstrand", "model": "568F-1", "serial": "FR20161110", "time_since_new_hours": 15630.0, "cycles_since_new": 17120, "installed_date": "2016-11-08" }
+      ],
+      "mods_embodied": [
+        { "mod_number": "10052", "embodied_in_production": true, "embodied_date": "2016-11-08" },
+        { "mod_number": "6517", "embodied_in_production": true, "embodied_date": "2016-11-08" }
+      ],
+      "sbs_embodied": [],
+      "compliance_records": [
+        { "ad_reference": "2013-0280", "action": "inspection", "action_date": "2025-09-03", "at_flight_hours": 13020.0, "at_cycles": 14300, "result": "no_finding", "notes": "Mod 6517 is embodied and mod 7152 is not, and MSN 1400 is not among the excepted serials, so AD 2013-0280 applies. Mod 10052 separately excepts this aircraft from AD 2020-0227R1." }
+      ]
+    },
+
+    {
+      "tail_number": "TS-IMF",
+      "type_family": "A320",
+      "model": "A320-211",
+      "msn": 100,
+      "manufacturer": "Airbus",
+      "operator": "Example MRO customer",
+      "date_of_manufacture": "1990-05-14",
+      "status": "in_service",
+      "counters": {
+        "flight_hours": 61240.0,
+        "cycles": 38710,
+        "as_of": "2026-12-01",
+        "avg_fh_per_month": 140.0,
+        "avg_cycles_per_month": 92.0
+      },
+      "engines": [
+        { "position": "1", "manufacturer": "CFM", "model": "CFM56-5A1", "serial": "CFM-731204", "time_since_new_hours": 22410.0, "cycles_since_new": 14330, "installed_date": "2019-03-11" },
+        { "position": "2", "manufacturer": "CFM", "model": "CFM56-5A1", "serial": "CFM-731288", "time_since_new_hours": 18960.0, "cycles_since_new": 12040, "installed_date": "2021-07-26" }
+      ],
+      "mods_embodied": [],
+      "sbs_embodied": [],
+      "compliance_records": [
+        { "ad_reference": "2015-0084", "action": "inspection", "action_date": "2026-06-18", "at_flight_hours": 59900.0, "at_cycles": 37880, "result": "no_finding", "notes": "MSN 100 is inside the 0001-0123 range and neither mod 21780 nor mod 21781 is embodied, so this AD applies." }
+      ]
+    },
+
+    {
+      "tail_number": "TS-IMG",
+      "type_family": "A320",
+      "model": "A320-212",
+      "msn": 50,
+      "manufacturer": "Airbus",
+      "operator": "Example MRO customer",
+      "date_of_manufacture": "1989-02-03",
+      "status": "stored",
+      "counters": {
+        "flight_hours": 67980.0,
+        "cycles": 42150,
+        "as_of": "2026-12-01",
+        "avg_fh_per_month": 0.0,
+        "avg_cycles_per_month": 0.0
+      },
+      "engines": [
+        { "position": "1", "manufacturer": "CFM", "model": "CFM56-5A3", "serial": "CFM-730915", "time_since_new_hours": 31220.0, "cycles_since_new": 19480, "installed_date": "2016-10-04" },
+        { "position": "2", "manufacturer": "CFM", "model": "CFM56-5A3", "serial": "CFM-730962", "time_since_new_hours": 29870.0, "cycles_since_new": 18650, "installed_date": "2017-05-22" }
+      ],
+      "mods_embodied": [
+        { "mod_number": "21780", "embodied_in_production": true, "embodied_date": "1989-02-03" },
+        { "mod_number": "21781", "embodied_in_production": true, "embodied_date": "1989-02-03" }
+      ],
+      "sbs_embodied": [],
+      "compliance_records": []
+    },
+
+    {
+      "tail_number": "TS-IMH",
+      "type_family": "A320",
+      "model": "A320-214",
+      "msn": 4400,
+      "manufacturer": "Airbus",
+      "operator": "Example MRO customer",
+      "date_of_manufacture": "2010-08-30",
+      "status": "in_service",
+      "counters": {
+        "flight_hours": 41280.0,
+        "cycles": 24960,
+        "as_of": "2026-12-01",
+        "avg_fh_per_month": 255.0,
+        "avg_cycles_per_month": 152.0
+      },
+      "engines": [
+        { "position": "1", "manufacturer": "CFM", "model": "CFM56-5B4/3", "serial": "CFM-779410", "time_since_new_hours": 16740.0, "cycles_since_new": 10110, "installed_date": "2022-11-15" },
+        { "position": "2", "manufacturer": "CFM", "model": "CFM56-5B4/3", "serial": "CFM-779455", "time_since_new_hours": 41280.0, "cycles_since_new": 24960, "installed_date": "2010-08-30" }
+      ],
+      "mods_embodied": [],
+      "sbs_embodied": [
+        { "sb_reference": "A320-57-1193", "revision": "03", "embodied_date": "2023-04-07", "embodied_at_flight_hours": 32010.0, "embodied_at_cycles": 19420 }
+      ],
+      "compliance_records": [
+        { "ad_reference": "2011-0229", "action": "repetitive", "action_date": "2025-10-05", "at_flight_hours": 37720.0, "at_cycles": 22840, "result": "no_finding", "notes": "MSN 4400 falls inside the '4390 to 4402 inclusive' block of this AD's applicability list. Reference point for the next repetitive interval." }
+      ]
+    },
+
+    {
+      "tail_number": "TS-IMI",
+      "type_family": "A320",
+      "model": "A320-214",
+      "msn": 4600,
+      "manufacturer": "Airbus",
+      "operator": "Example MRO customer",
+      "date_of_manufacture": "2011-03-17",
+      "status": "in_service",
+      "counters": {
+        "flight_hours": 39110.0,
+        "cycles": 23640,
+        "as_of": "2026-12-01",
+        "avg_fh_per_month": 248.0,
+        "avg_cycles_per_month": 149.0
+      },
+      "engines": [
+        { "position": "1", "manufacturer": "CFM", "model": "CFM56-5B4/3", "serial": "CFM-780122", "time_since_new_hours": 39110.0, "cycles_since_new": 23640, "installed_date": "2011-03-17" },
+        { "position": "2", "manufacturer": "CFM", "model": "CFM56-5B4/3", "serial": "CFM-780190", "time_since_new_hours": 14380.0, "cycles_since_new": 8720, "installed_date": "2023-09-02" }
+      ],
+      "mods_embodied": [],
+      "sbs_embodied": [],
+      "compliance_records": []
+    },
+
+    {
+      "tail_number": "TS-IMJ",
+      "type_family": "A320",
+      "model": "A321-231",
+      "msn": 4360,
+      "manufacturer": "Airbus",
+      "operator": "Example MRO customer",
+      "date_of_manufacture": "2010-06-21",
+      "status": "in_service",
+      "counters": {
+        "flight_hours": 43560.0,
+        "cycles": 21780,
+        "as_of": "2026-12-01",
+        "avg_fh_per_month": 262.0,
+        "avg_cycles_per_month": 131.0
+      },
+      "engines": [
+        { "position": "1", "manufacturer": "IAE", "model": "V2533-A5", "serial": "V-20410", "time_since_new_hours": 43560.0, "cycles_since_new": 21780, "installed_date": "2010-06-21" },
+        { "position": "2", "manufacturer": "IAE", "model": "V2533-A5", "serial": "V-20466", "time_since_new_hours": 20140.0, "cycles_since_new": 10080, "installed_date": "2021-12-09" }
+      ],
+      "mods_embodied": [],
+      "sbs_embodied": [],
+      "compliance_records": []
+    }
+  ]
+}
