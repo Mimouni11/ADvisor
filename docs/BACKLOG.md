@@ -87,7 +87,7 @@ against the document text.
 | ~~T-12~~ | ~~Write short synthetic SBs for gaps~~ — **dropped**: the ADs describe enough SBs to cover every query type without inventing documents. See the T-11 findings below | — | — | dropped |
 | T-13 | Write the internal maintenance policy: planning buffer, deferral rules, escalation, procedure codes → `data/policy/` | M | — | **done** |
 | T-14 | Design the fleet schema (tail, model, MSN, FH, cycles, installed engines/propellers with serials, mods and SBs embodied, compliance records) — JSON, not SQLite | S | — | **done** |
-| T-15 | Generate the ~10-aircraft synthetic fleet as JSON — MSNs chosen so some aircraft fall inside AD applicability ranges and some outside | M | T-14, T-10 | **next** |
+| T-15 | Generate the ~10-aircraft synthetic fleet as JSON — MSNs chosen so some aircraft fall inside AD applicability ranges and some outside | M | T-14, T-10 | **done** |
 
 **Note on T-15:** the fleet must be built *after* the ADs exist. The no-answer test queries
 depend on a tail number whose serial sits outside a real AD's range — that can't be invented
@@ -265,14 +265,32 @@ same argument and should be done either way.
 
 ## Where this stands
 
-**Phase 1 is complete except T-15.** Done: T-01, T-10 (662 EASA-format ADs), T-11 (SB
-inventory), T-13 (policy), T-14 (fleet schema). Dropped: T-02, T-12.
+**Phase 1 is complete.** T-01, T-10 (662 EASA-format ADs), T-11 (1,004 SB references),
+T-13 (policy MPM-AD rev 3), T-14 (fleet schema), T-15 (10-aircraft fleet, validates
+clean). Dropped: T-02, T-12.
 
-**Next:** T-15, the synthetic fleet — now fully unblocked, and the last thing standing
-between the corpus and Phase 2. Its MSNs must be chosen against real applicability
-clauses: `2010-0063-E` names MSN 886, 897, 901, 902, 903, 904, 906, so an aircraft at
-MSN 901 is a true positive and one at 905 a true negative for the same AD.
+### The fleet's anchors (T-15)
 
-**Then:** Phase 2 (indexing and retrieval), which is the largest block of build work.
-T-33 (`compute_compliance`) stays available throughout as parallel work — it depends on
-nothing and is pure arithmetic.
+Each aircraft was positioned against a real clause, so every applicability answer is
+checkable against a published document:
+
+| Aircraft | MSN | Anchor AD | Outcome |
+|---|---|---|---|
+| TS-IMA / TS-IMB | 901 / 905 | `2010-0063-E` | named serial / not named |
+| TS-IMC | 1200 | `2020-0227R1` | inside 1165–1627, no mod 10052 → applies |
+| TS-IMD | 1589 | `2020-0227R1` | in range, explicitly excepted serial |
+| TS-IME | 1400 | `2020-0227R1` / `2013-0280` | excepted by mod 10052 / caught by mod 6517 |
+| TS-IMF / TS-IMG | 100 / 50 | `2015-0084` | inside 0001–0123 / excepted by mods 21780+21781 |
+| TS-IMH / TS-IMI | 4400 / 4600 | `2011-0229` | inside the list / outside it |
+| TS-IMJ | 4360 | `2011-0229` | gap inside the list; A321-231 for variant discrimination |
+
+Counters place TS-IMC inside the policy's 30-day planning buffer and TS-IMH overdue, so
+`compute_compliance` and MPM-AD §3 both have live cases.
+
+`scripts/mine_applicability.py` found these: of 659 ADs with a parsed Applicability
+clause, 229 are concrete enough to anchor a query (74 name explicit MSNs, 94 carry a mod
+or SB exclusion).
+
+**Next: Phase 2 — indexing and retrieval.** The largest block of build work, and
+everything downstream depends on it. T-33 (`compute_compliance`) stays available as
+parallel work: it depends on nothing and is pure arithmetic.
