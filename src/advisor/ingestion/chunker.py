@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from advisor.ingestion.loaders import ADDocument
@@ -153,7 +153,41 @@ class Chunk:
     # for the same query and the wrong one can win.
     superseded: bool = False
     template: str = "unknown"
+
+    # T-21 filter fields, stamped from the document (see metadata.py). Flat, not
+    # nested, because they map one-to-one onto a LangChain Document.metadata
+    # dict — which is what FAISS filtering reads.
+    doc_type: str = "ad"
+    revision: str = ""
+    ata_chapter: str = ""
+    effective_date: str = ""
+    target: str = "unknown"
+    superseded_by: str = ""
+    emergency: bool = False
+
     extras: dict = field(default_factory=dict)
+
+    def metadata(self) -> dict:
+        """Everything a vector store filters on, flat. Text is not included."""
+        return {
+            "chunk_id": self.chunk_id,
+            "ad_number": self.ad_number,
+            "section": self.section,
+            "part": self.part,
+            "part_count": self.part_count,
+            "type_family": self.type_family,
+            "source_pdf": self.source_pdf,
+            "char_start": self.char_start,
+            "superseded": self.superseded,
+            "template": self.template,
+            "doc_type": self.doc_type,
+            "revision": self.revision,
+            "ata_chapter": self.ata_chapter,
+            "effective_date": self.effective_date,
+            "target": self.target,
+            "superseded_by": self.superseded_by,
+            "emergency": self.emergency,
+        }
 
     @property
     def is_split(self) -> bool:
@@ -295,10 +329,32 @@ def split_oversized(body: str, max_chars: int) -> list[str]:
     return parts
 
 
+def stamp_of(metadata) -> dict:
+    """The filter fields a ``DocumentMetadata`` contributes to a Chunk.
+
+    ``type_family`` is excluded: the chunkers already set it from the document,
+    and the policy chunker sets "all", which the metadata layer must not undo.
+    """
+    if metadata is None:
+        return {}
+    # "superseded" is left out too: the chunkers set it from the document, and
+    # passing it here as well would be a duplicate keyword.
+    fields = ("doc_type", "revision", "ata_chapter", "effective_date",
+              "target", "superseded_by", "emergency")
+    return {f: getattr(metadata, f) for f in fields if hasattr(metadata, f)}
+
+
 def chunk_document(doc: ADDocument,
                    max_chars: int = DEFAULT_MAX_CHARS,
-                   min_chars: int = DEFAULT_MIN_CHARS) -> list[Chunk]:
-    """Chunk one AD. Sections stay whole unless they exceed ``max_chars``."""
+                   min_chars: int = DEFAULT_MIN_CHARS,
+                   metadata=None) -> list[Chunk]:
+    """Chunk one AD. Sections stay whole unless they exceed ``max_chars``.
+
+    ``metadata`` is a ``DocumentMetadata`` (see ``metadata.py``), stamped onto
+    every chunk. Left out, the filter fields keep their defaults and the chunks
+    are still valid — just unfilterable, which is how T-20 produced them.
+    """
+    stamp = stamp_of(metadata)
     text = _normalise(doc.text)
     chunks: list[Chunk] = []
     source = Path(doc.source_pdf).name if doc.source_pdf else ""
@@ -313,14 +369,12 @@ def chunk_document(doc: ADDocument,
             # nothing is dropped. "Effective Date: 12 May 2024" is typical.
             if chunks:
                 previous = chunks.pop()
-                merged = f"{previous.text}\n\n{name}: {body}"
-                chunks.append(Chunk(
-                    chunk_id=previous.chunk_id, text=merged,
-                    ad_number=previous.ad_number, section=previous.section,
-                    part=previous.part, part_count=previous.part_count,
-                    type_family=previous.type_family, source_pdf=previous.source_pdf,
-                    char_start=previous.char_start,
-                    superseded=previous.superseded, template=previous.template,
+                # replace() copies every field, so a field added later cannot be
+                # silently dropped here — which is how the merge path lost the
+                # superseded flag once already.
+                chunks.append(replace(
+                    previous,
+                    text=f"{previous.text}\n\n{name}: {body}",
                     extras={**previous.extras, "merged_sections":
                             [*previous.extras.get("merged_sections", []), name]},
                 ))
@@ -346,5 +400,6 @@ def chunk_document(doc: ADDocument,
                 char_start=offset,
                 superseded=doc.is_superseded,
                 template=doc.template,
+                **stamp,
             ))
     return chunks

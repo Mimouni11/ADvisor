@@ -23,7 +23,12 @@ from pathlib import Path
 
 import yaml
 
-from advisor.ingestion.chunker import Chunk, DEFAULT_MAX_CHARS, split_oversized
+from advisor.ingestion.chunker import (
+    Chunk,
+    DEFAULT_MAX_CHARS,
+    split_oversized,
+    stamp_of,
+)
 
 DEFAULT_POLICY_DIR = Path("data/policy")
 
@@ -131,8 +136,14 @@ def _split_clauses(section_body: str) -> list[tuple[str, str]]:
 
 
 def chunk_policy(doc: PolicyDocument,
-                 max_chars: int = DEFAULT_MAX_CHARS) -> list[Chunk]:
-    """Chunk a policy document, one chunk per clause."""
+                 max_chars: int = DEFAULT_MAX_CHARS,
+                 metadata=None) -> list[Chunk]:
+    """Chunk a policy document, one chunk per clause.
+
+    ``metadata`` is a ``DocumentMetadata`` (see ``metadata.py``), stamped onto
+    every chunk so policy and AD chunks filter through the same keys.
+    """
+    stamp = stamp_of(metadata)
     chunks: list[Chunk] = []
     source = doc.source_path.name
     offset = 0
@@ -187,6 +198,8 @@ def chunk_policy(doc: PolicyDocument,
                         "effective_date": doc.effective_date,
                         "synthetic": doc.synthetic,
                     }.items() if v not in ("", None)},
+                    **{k: v for k, v in stamp.items() if k != "doc_type"},
+                    doc_type=stamp.get("doc_type", "policy"),
                 ))
             offset += len(body)
     return chunks
