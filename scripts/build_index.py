@@ -109,7 +109,10 @@ def main() -> int:
     encoder = load_encoder(args.model, device=args.device)
     print(f"  ready in {time.time() - loading:.1f}s")
 
-    rate = 6.5          # chunks/s measured on CPU, batch 32
+    # Measured on the full corpus: 5,574 chunks in 1,264s. A --limit run looks
+    # faster (6.9/s) because the first ADs chunk shorter than average; the whole
+    # corpus is the honest number.
+    rate = 4.4          # chunks/s on CPU, batch 32
     print(f"encoding {len(chunks)} chunks "
           f"(~{len(chunks) / rate / 60:.0f} min at ~{rate:.0f}/s on CPU) ...")
     started = time.time()

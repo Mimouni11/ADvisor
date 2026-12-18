@@ -259,9 +259,21 @@ others, which `json.dumps(ensure_ascii=False)` leaves unescaped — and pypdf em
 `\n` only, and normalise those characters out of chunk text in the first place, where they
 were also quietly degrading 15 chunks' embeddings.
 
-**Timing on CPU:** ~6.9 chunks/s, batch 32 — about 14 minutes for the full corpus. The
-model is a 440 MB first-run download. `--limit` exists so the chain can be proven in under
-a minute.
+**Timing on CPU:** 5,574 chunks in 1,264s — **4.4 chunks/s, about 21 minutes**, batch 32.
+A `--limit 20` run reports 6.9/s because the first ADs chunk shorter than average, so the
+full-corpus figure is the honest one. The model is a 440 MB first-run download.
+
+**Two results worth recording, both from the full index.**
+
+*The supersedure filter works in the wild.* "rudder pedal rod inspection" returns AD
+2012-0064 — the AD that superseded 2010-0063-E. The dead AD is filtered out and its live
+replacement surfaces in its place, unprompted. That is the behaviour the whole
+keep-and-flag decision was for.
+
+*Policy is findable without its filter.* "what buffer applies to an emergency AD" ranks
+`MPM-AD §3.3` **first out of 5,574 chunks**, of which only 32 are policy, and the whole
+top 3 is policy. So `search_policy` does not depend on the `doc_type` filter for
+relevance — the filter stays as a guarantee, not as the mechanism.
 
 ### T-21b findings
 
