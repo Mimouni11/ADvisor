@@ -42,6 +42,13 @@ _TITLE_ALTERNATION = "|".join(
 )
 RE_SECTION = re.compile(rf"\b({_TITLE_ALTERNATION})\s*:", re.I)
 
+# Appendices carry no colon, so RE_SECTION never saw them and they were swept
+# into whichever section came before — in practice Remarks, which ended up
+# holding reporting forms, figure captions and serial-number tables alongside
+# the actual remarks. They are real content (Appendix D of 2010-0164 is the list
+# of affected rudder serial numbers) so they are split off, not dropped.
+RE_APPENDIX = re.compile(r"^\s*(Appendix\s+[A-Z0-9]{1,3})\b\s*[-–—:]?", re.M)
+
 DEFAULT_MAX_CHARS = 1800
 DEFAULT_MIN_CHARS = 80
 
@@ -291,15 +298,96 @@ def split_sections(text: str) -> list[tuple[str, str, int]]:
         body_end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
         body = text[body_start:body_end].strip()
         if body:
-            sections.append((name, body, body_start))
+            sections.extend(_split_off_appendices(name, body, body_start))
     return sections
 
 
+def _split_off_appendices(name: str, body: str,
+                          offset: int) -> list[tuple[str, str, int]]:
+    """Separate any trailing appendices from the section that absorbed them.
+
+    An appendix is its own document in miniature — a reporting form, a figure, a
+    table of affected serial numbers. Left inside Remarks it both buries the
+    remarks and makes one chunk out of two unrelated things.
+    """
+    matches = list(RE_APPENDIX.finditer(body))
+    if not matches:
+        return [(name, body, offset)]
+
+    out: list[tuple[str, str, int]] = []
+    lead = body[: matches[0].start()].strip()
+    if lead:
+        out.append((name, lead, offset))
+
+    for i, match in enumerate(matches):
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(body)
+        title = re.sub(r"\s+", " ", match.group(1)).strip().title()
+        part = body[match.end(): end].strip()
+        if part:
+            out.append((title, part, offset + match.start()))
+    return out
+
+
+_CAPTION_CHARS = 60
+
+
+def _glue_captions(paragraphs: list[str]) -> list[str]:
+    """Attach a short heading paragraph to the block it introduces.
+
+    "Table 1 – Affected MSN" on its own line is a caption, not a passage. Split
+    away from its table it becomes a 34-character chunk saying nothing, while the
+    MSN table it names loses the only words that said what the numbers are.
+    """
+    out: list[str] = []
+    pending = ""
+    for para in paragraphs:
+        if len(para) <= _CAPTION_CHARS and not para.endswith("."):
+            pending = f"{pending} {para}".strip() if pending else para
+            continue
+        out.append(f"{pending}\n{para}" if pending else para)
+        pending = ""
+    if pending:
+        # A trailing caption with nothing after it: keep it rather than drop it.
+        if out:
+            out[-1] = f"{out[-1]}\n{pending}"
+        else:
+            out.append(pending)
+    return out
+
+
+def _hard_wrap(text: str, max_chars: int) -> list[str]:
+    """Last resort: break at word boundaries.
+
+    Appendix tables and serial-number lists have no sentence ends at all — one
+    runs to 7,069 characters. Left whole, the encoder truncates at 512 tokens and
+    the tail of the list is simply never embedded, silently. A serial number that
+    falls off the end is a serial number the system cannot find.
+    """
+    words = text.split()
+    parts: list[str] = []
+    buf = ""
+    for word in words:
+        if buf and len(buf) + len(word) + 1 > max_chars:
+            parts.append(buf)
+            buf = word
+        else:
+            buf = f"{buf} {word}".strip()
+    if buf:
+        parts.append(buf)
+    return parts or [text]
+
+
 def split_oversized(body: str, max_chars: int) -> list[str]:
-    """Split one long section at paragraph boundaries, then sentences if needed."""
+    """Split one long section: paragraphs, then sentences, then words.
+
+    Returns parts each at most ``max_chars``. The caller must subtract whatever
+    prefix it adds afterwards — see ``chunk_document``, where the "Section: "
+    label used to push finished chunks a few characters over the cap.
+    """
     paragraphs = [p.strip() for p in body.split("\n\n") if p.strip()]
     if not paragraphs:
         paragraphs = [body]
+    paragraphs = _glue_captions(paragraphs)
 
     parts: list[str] = []
     current = ""
@@ -312,7 +400,14 @@ def split_oversized(body: str, max_chars: int) -> list[str]:
             sentences = re.split(r"(?<=[.;])\s+(?=[A-Z(])", para)
             buf = ""
             for sentence in sentences:
-                if buf and len(buf) + len(sentence) + 1 > max_chars:
+                # A single sentence over the limit cannot be packed anywhere:
+                # wrap it on words rather than emit it oversized.
+                if len(sentence) > max_chars:
+                    if buf:
+                        parts.append(buf)
+                        buf = ""
+                    parts.extend(_hard_wrap(sentence, max_chars))
+                elif buf and len(buf) + len(sentence) + 1 > max_chars:
                     parts.append(buf)
                     buf = sentence
                 else:
@@ -367,7 +462,14 @@ def chunk_document(doc: ADDocument,
         if len(body) < min_chars and name != "Header":
             # Too short to retrieve on its own; attach it to the previous chunk so
             # nothing is dropped. "Effective Date: 12 May 2024" is typical.
-            if chunks:
+            #
+            # Unless that would burst the cap. Merging into an already full chunk
+            # is what produced the last oversized chunks in the corpus; a short
+            # standalone chunk is the lesser evil, and the effective date is in
+            # the metadata either way.
+            merged_len = (len(chunks[-1].text) + len(name) + len(body) + 4
+                          if chunks else 0)
+            if chunks and merged_len <= max_chars:
                 previous = chunks.pop()
                 # replace() copies every field, so a field added later cannot be
                 # silently dropped here — which is how the merge path lost the
@@ -380,7 +482,12 @@ def chunk_document(doc: ADDocument,
                 ))
                 continue
 
-        parts = [body] if len(body) <= max_chars else split_oversized(body, max_chars)
+        # Every part is prefixed with "Section: " below, so the split budget has
+        # to allow for it. Without this the finished chunk lands a few characters
+        # over the cap — which is why chunks of 1806 and 1809 existed against a
+        # limit of 1800.
+        budget = max_chars if name == "Header" else max_chars - len(name) - 2
+        parts = [body] if len(body) <= budget else split_oversized(body, budget)
         slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
         seen_slugs[slug] += 1
         occurrence = seen_slugs[slug]

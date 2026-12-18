@@ -112,6 +112,80 @@ def test_oversized_section_splits_at_paragraph_boundaries():
     assert all(c.text.startswith("Required Action") for c in action)
 
 
+def test_an_unsplittable_run_is_wrapped_on_words():
+    """A serial-number table has no sentence ends. Before the word-boundary
+    fallback it came out as one 7,069-character chunk whose tail the encoder
+    would silently drop."""
+    from advisor.ingestion.chunker import split_oversized
+
+    serials = " ".join(f"TS-{n}" for n in range(1000, 1400))
+    parts = split_oversized(serials, 300)
+    assert len(parts) > 1
+    assert all(len(p) <= 300 for p in parts)
+    # Nothing invented, nothing lost.
+    assert " ".join(parts).split() == serials.split()
+
+
+def test_the_section_label_is_inside_the_size_budget():
+    """The "Section: " prefix is added after splitting, so it has to be
+    subtracted first — chunks of 1806 against a cap of 1800 came from this."""
+    long_body = ". ".join(f"Sentence number {i} with some filler text" for i in range(60))
+    chunks = chunk_document(make_doc(f"Required Action(s) and Compliance Time(s): {long_body}",
+                                     "2024-0002"), max_chars=400)
+    assert chunks
+    for chunk in chunks:
+        assert len(chunk.text) <= 400, (chunk.chunk_id, len(chunk.text))
+
+
+def test_a_short_section_is_not_merged_when_it_would_burst_the_cap():
+    """Merging a short section into a full chunk produced the last oversized
+    chunks in the corpus. A small standalone chunk is the lesser evil."""
+    body = "x" * 380
+    doc = make_doc(f"Reason: {body}\n\nEffective Date: 21 March 2014", "2024-0003")
+    chunks = chunk_document(doc, max_chars=400, min_chars=80)
+    assert all(len(c.text) <= 400 for c in chunks)
+    assert any("21 March 2014" in c.text for c in chunks), "the date was dropped"
+
+
+def test_appendices_become_their_own_sections():
+    # The appendix bodies have to clear min_chars, or they are merged back into
+    # the previous section as short sections — which is correct behaviour, and
+    # is what a 56-character fixture was testing by accident. Real appendices
+    # are serial-number tables running to thousands of characters.
+    serials_a = " ".join(f"D554 71000 010 00 TS-{n}" for n in range(1069, 1085))
+    form_b = ("Inspection Reporting Form. A/C MSN: A/C Registration: "
+              "Inspection date: LH Rod: RH Rod: Findings: Inspector signature: "
+              "Return this form to the manufacturer within 10 days.")
+
+    doc = make_doc(
+        "Remarks: Contact the manufacturer for further information about the "
+        "approved repair scheme referenced above.\n\n"
+        f"Appendix A\nRudder P/N Affected rudder S/N {serials_a}\n\n"
+        f"Appendix B\n{form_b}",
+        "2024-0004")
+    chunks = chunk_document(doc)
+
+    sections = [c.section for c in chunks]
+    assert "Appendix A" in sections, sections
+    assert "Appendix B" in sections, sections
+
+    remarks = next(c for c in chunks if c.section == "Remarks")
+    assert "TS-1069" not in remarks.text
+    assert "Reporting Form" not in remarks.text
+
+
+def test_a_short_appendix_still_merges_rather_than_being_dropped():
+    """Splitting appendices off must not create a way to lose one. An appendix
+    under min_chars joins the section before it, as any short section does."""
+    doc = make_doc(
+        "Remarks: Contact the manufacturer for further information about the "
+        "approved repair scheme referenced above.\n\n"
+        "Appendix A\nRudder S/N TS-1069.",
+        "2024-0005")
+    chunks = chunk_document(doc)
+    assert "TS-1069" in " ".join(c.text for c in chunks)
+
+
 def test_page_furniture_is_stripped():
     noisy = (
         "EASA AD No.: 2024-0123\n"

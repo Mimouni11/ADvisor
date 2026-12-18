@@ -149,6 +149,7 @@ they occur in the corpus rather than being manufactured:
 | T-20 | Loader + section chunker for AD text (text chunks only, never parsed into a table) | M | T-10 | **done** |
 | T-20b | Policy loader + markdown chunker for `data/policy/` — different structure entirely (YAML front matter, `##` headings), so `chunker.py` does not apply | S | T-13 | **done** |
 | T-21 | Metadata extraction per chunk: type, AD/SB number, revision, ATA, issue date, status, target, family | M | T-20 | **done** |
+| T-21b | Chunking cleanup before the index exists: appendices split off from the section that absorbed them, and the size cap made a real invariant | S | T-20 | **done** |
 | T-22 | Dense leg: encode chunks with `intfloat/e5-base-v2` (mind its `query:` / `passage:` prefixes), build the FAISS index, persist it with the chunk metadata alongside | M | T-21 | todo |
 | T-22b | Index build is reproducible and incremental: re-running on new ADs does not rebuild everything; index version + corpus hash recorded. **Caveat from T-21:** supersedure is corpus-level, so a newly added AD can change an *existing* AD's `superseded_by` — an incremental build must re-stamp the ADs the newcomer supersedes, not only index the newcomer. A full rebuild of 660 docs is cheap, so full is the default until it isn't | S | T-22 | todo |
 | T-23 | Lexical leg, built from scratch: BM25 over the same chunks, persisted beside FAISS | M | T-22 | todo |
@@ -228,6 +229,36 @@ silently drop every chunk of the other kind.
 
 The short-section merge path now uses `dataclasses.replace` instead of rebuilding the
 `Chunk` by hand, which had already dropped a field once.
+
+### T-21b findings
+
+**Both T-20 leftovers turned out to be one problem.** Of the 188 oversized chunks, 112 were
+in `Remarks` — and they were appendix tables. An appendix carries no colon, so the section
+regex never saw it and it was swept into whichever section came before.
+
+Four distinct causes, each silent:
+
+1. **Appendices had no section of their own.** `Appendix D` of 2010-0164 is the list of
+   affected rudder serial numbers — real, retrievable content — sitting inside a `Remarks`
+   chunk next to a reporting form and a figure caption. Now split off: 500 appendix chunks.
+2. **No fallback below sentence level.** A serial-number table has no sentence ends at all,
+   so `split_oversized` emitted it whole — one chunk of 7,069 characters. `e5-base-v2`
+   truncates at 512 tokens, so its tail would never have been embedded: serial numbers
+   present in the corpus that the system could not find. Word-boundary wrapping added.
+3. **The section label was outside the size budget.** `"Required Action(s) and Compliance
+   Time(s): "` is added *after* splitting, which is why chunks of 1806 and 1809 existed
+   against a cap of 1800.
+4. **Merging a short section could burst the cap.** The last three offenders were all an
+   `Effective Date` merged into an already-full chunk. It now merges only if it fits; the
+   date is in the metadata either way.
+
+Splitting then exposed a fifth: four appendix **captions** became their own chunks —
+`Appendix 1: Table 1 – Affected MSN`, 34 characters — while the table they named lost the
+only words saying what its numbers were. A short paragraph that does not end in a full stop
+is a heading, and now travels with the block beneath it.
+
+**Result:** 5,542 chunks, mean 773, **max exactly 1800, zero oversized, zero slivers**, no
+boilerplate survivors, no duplicate ids.
 
 ### T-20b findings
 
@@ -410,10 +441,8 @@ and the policy manual into 32 clause-level chunks, all emitting the same `Chunk`
 same flat filter keys, so one index holds both. Metadata coverage is 97–99% on the fields
 retrieval filters on. Next is T-22 (FAISS).
 
-Still open from T-20, deliberately deferred: appendices stay glued to the `Remarks` chunk,
-and 164 chunks exceed the size cap as single unsplittable sentences. Both are chunking
-calls, not metadata ones, and neither blocks T-22 — but the encoder will truncate the
-oversized chunks, so decide before measuring anything in T-26.
+The two T-20 leftovers are closed: appendices are their own sections, and no chunk exceeds
+the cap. See the T-21b findings.
 
 ### The fleet's anchors (T-15)
 
