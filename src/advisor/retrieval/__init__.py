@@ -15,6 +15,14 @@ from advisor.retrieval.dense import (
     matches_filters,
     save_index,
 )
+from advisor.retrieval.fusion import (
+    DEFAULT_DEPTH,
+    DEFAULT_OUTPUT,
+    DEFAULT_RRF_K,
+    FusedHit,
+    HybridRetriever,
+    reciprocal_rank_fusion,
+)
 from advisor.retrieval.lexical import (
     DEFAULT_LEXICAL_DIR,
     LexicalIndex,
@@ -24,11 +32,16 @@ from advisor.retrieval.lexical import (
 )
 
 __all__ = [
+    "DEFAULT_DEPTH",
     "DEFAULT_INDEX_DIR",
     "DEFAULT_LEXICAL_DIR",
+    "DEFAULT_OUTPUT",
+    "DEFAULT_RRF_K",
     "MODEL_NAME",
     "DenseIndex",
+    "FusedHit",
     "Hit",
+    "HybridRetriever",
     "IndexManifest",
     "LexicalIndex",
     "LexicalManifest",
@@ -40,6 +53,7 @@ __all__ = [
     "load_encoder",
     "matches_filters",
     "read_chunk_records",
+    "reciprocal_rank_fusion",
     "save_index",
     "tokenize",
 ]
