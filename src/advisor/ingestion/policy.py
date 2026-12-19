@@ -190,6 +190,8 @@ def chunk_policy(doc: PolicyDocument,
                     char_start=offset,
                     superseded=doc.status != "active",
                     template="policy",
+                    clause=number,
+                    procedure=procedure,
                     extras={k: v for k, v in {
                         "document_family": doc.document_family,
                         "clause": number,

@@ -171,6 +171,11 @@ class Chunk:
     target: str = "unknown"
     superseded_by: str = ""
     emergency: bool = False
+    # Policy only: the clause this chunk is, and the procedure code governing it.
+    # Flat, not in extras, because an answer has to cite "MPM-AD §3.3
+    # (PRO-AD-010)" and extras never reach the index.
+    clause: str = ""
+    procedure: str = ""
 
     extras: dict = field(default_factory=dict)
 
@@ -194,6 +199,8 @@ class Chunk:
             "target": self.target,
             "superseded_by": self.superseded_by,
             "emergency": self.emergency,
+            "clause": self.clause,
+            "procedure": self.procedure,
         }
 
     @property
