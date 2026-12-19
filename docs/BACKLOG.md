@@ -601,14 +601,65 @@ here, not inherited.
 
 ---
 
+## Phase 3 findings
+
+### T-33 findings
+
+**The policy does not cover every AD in the corpus.** §3.4 defines the internal due point
+for "whichever occurs first" and says nothing about the other form, which the corpus
+contains: AD 2020-0227R1 reads "within 5 000 flight hours or 24 months, whichever occurs
+**later**". Taking the earliest there invents a deadline roughly eighteen months before the
+one the AD imposes. The combination rule is now an explicit argument, refused if it is
+anything else, because the AD's wording decides it and the tool cannot.
+
+Under "later", one unresolved limit leaves the whole answer unknown — the task is not due
+until every limit is met, so reporting the limit that *could* be resolved would be a guess.
+
+**Not every limit counts from a previous action.** AD 2011-0229 reads "before the
+accumulation of 24 000 flight cycles since the aeroplane first flight". That is expressible
+as a reference point with zero counters, but it means the tool must not require a
+compliance record to exist.
+
+**Late against the plan and late against the limit are different answers.** §4 permits a
+deferral past the internal due point under conditions. §5.1.d makes passing the compliance
+limit a breach that withdraws the aircraft from service. They are separate fields with
+separate wording, because conflating them is the expensive mistake.
+
+**A date derived from flight hours is a projection.** Turning "2 870 FH remaining" into a
+date assumes the aircraft keeps flying at its recent average, which is why the fleet schema
+carries `avg_fh_per_month`. Those dates are flagged `projected` so nothing downstream quotes
+one as a deadline. Counters themselves are exact; the dates from them are not.
+
+**It refuses rather than guesses.** No counters recorded at the reference point means the
+interval has no origin, so the limit is reported unresolved. Assuming the aircraft was new
+would produce a confident wrong deadline.
+
+**A correction to the T-15 fleet notes.** They describe TS-IMC as "inside the policy
+buffer". Against AD 2020-0227R1's actual wording it is not: 2 870 FH and more than a year
+remain. That claim holds only against an assumed ~11-month interval which the AD never
+states. The test records the discrepancy rather than choosing an interval that makes the
+note true.
+
+**TS-IMH is genuinely in breach, and checkably so.** AD 2011-0229 limits it to 24 000 FC
+since first flight; the aircraft stands at 24 960. The test traces entirely to published AD
+text plus the fleet file — no invented numbers.
+
+**Nothing extracts compliance intervals from AD text.** The tool takes them as input, and
+no task in the backlog produces them. The agent is expected to read the Required Action
+section and supply them, which is consistent with T-20's rule that an AD is never parsed
+into a table — but it means the agent, not this tool, is where a misread interval becomes a
+wrong date. Worth a test-set case in T-54.
+
+---
+
 ## Phase 3 — Tools
 
 | ID | Task | Size | Depends on | Status |
 |----|------|------|------------|--------|
 | T-30 | `search_directives` (query, aircraft_type, target, include_superseded) | M | T-24, T-25 | todo |
 | T-31 | `search_policy` (query) over the policy tag of the same index | S | T-24, T-13 | todo |
-| T-32 | `get_aircraft` (tail_number) over the SQLite registry | S | T-15 | todo |
-| T-33 | `compute_compliance`: whichever-first across FH / cycles / months, reference point, buffer %, overdue flag | M | — | todo |
+| T-32 | `get_aircraft` (tail_number) over the fleet registry — **JSON, not SQLite**: T-14 chose JSON and `data/fleet/fleet.json` is what exists | S | T-15 | todo |
+| T-33 | `compute_compliance`: whichever-first **and whichever-later** across FH / cycles / months, reference point, buffer %, overdue flag | M | — | **done** |
 | T-34 | Structured errors for every tool: unknown tail, missing limit, invalid date — returned, never raised | S | T-30..T-33 | todo |
 | T-35 | Tool descriptions carrying their exclusion condition ("do not use when…") | S | T-30..T-33 | todo |
 
