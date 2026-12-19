@@ -167,6 +167,27 @@ class HybridRetriever:
         }
         return reciprocal_rank_fusion(results, k=self.k, weights=self.weights)[:k]
 
+    def search_reranked(self, query: str, top_n: int = 5,
+                        reranker=None,
+                        pool: int | None = None,
+                        filters: dict[str, Any] | None = None,
+                        include_superseded: bool = False) -> list:
+        """Fuse, then rerank with a cross-encoder.
+
+        ``pool`` is what reaches the reranker. A chunk below that cut cannot be
+        recovered by reranking however relevant it is, so widening the pool is
+        the only lever on recall at this stage — and it costs one forward pass
+        per candidate.
+        """
+        from advisor.retrieval.rerank import (  # noqa: PLC0415
+            DEFAULT_POOL, CrossEncoderReranker)
+
+        reranker = reranker or CrossEncoderReranker()
+        pool = pool or getattr(reranker, "pool", DEFAULT_POOL)
+        fused = self.search(query, k=pool, filters=filters,
+                            include_superseded=include_superseded)
+        return reranker.rerank(query, fused, top_n=top_n, pool=pool)
+
     def explain(self, query: str, k: int = 5,
                 filters: dict[str, Any] | None = None,
                 include_superseded: bool = False) -> dict[str, Any]:

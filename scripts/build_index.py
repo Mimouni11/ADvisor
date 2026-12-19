@@ -100,6 +100,10 @@ def main() -> int:
     ap.add_argument("--weight-dense", type=float, default=1.0)
     ap.add_argument("--contains", metavar="TEXT", default=None,
                     help="mark hits whose text contains TEXT, and report precision")
+    ap.add_argument("--rerank", action="store_true",
+                    help="cross-encoder rerank the fused candidates")
+    ap.add_argument("--pool", type=int, default=None,
+                    help="candidates handed to the reranker")
     args = ap.parse_args()
 
     if args.lexical:
@@ -131,6 +135,46 @@ def main() -> int:
                 return
             n = sum(1 for x in hits if needle in x.text.lower())
             print(f"    [{label}: {n}/{len(hits)} contain {args.contains!r}]")
+        if args.rerank:
+            import time as _time  # noqa: PLC0415
+
+            from advisor.retrieval.rerank import (  # noqa: PLC0415
+                DEFAULT_POOL, CrossEncoderReranker)
+
+            pool = args.pool or DEFAULT_POOL
+            reranker = CrossEncoderReranker(pool=pool)
+            fused = hybrid.search(args.search, k=pool,
+                                  include_superseded=args.include_superseded)
+            reranker.model                      # load before timing
+            started = _time.time()
+            hits = reranker.rerank(args.search, fused, top_n=args.k, pool=pool)
+            elapsed = _time.time() - started
+
+            print(f"--- reranked (pool {pool}, {elapsed * 1000:.0f} ms) ---")
+            for hit in hits:
+                legs = ", ".join(f"{n}#{r}" for n, r in sorted(hit.legs.items()))
+                mark = ""
+                if needle and needle in hit.text.lower():
+                    mark = "  <-- contains"
+                arrow = f"fused#{hit.fused_rank}"
+                if hit.moved:
+                    arrow += f" ({hit.moved:+d})"
+                print(f"{hit.rank}. {hit.score:8.4f}  {hit.chunk_id}  "
+                      f"[{arrow}]{mark}")
+                print(f"    found by: {legs}")
+                print(f"    {hit.text[:180].strip()}")
+                print()
+            tally("reranked", hits)
+            print()
+            print("--- fused, before reranking ---")
+            for rank, hit in enumerate(fused[:args.k], 1):
+                mark = ""
+                if needle and needle in hit.text.lower():
+                    mark = "  <-- contains"
+                print(f"{rank}. {hit.score:.5f}  {hit.chunk_id}{mark}")
+            tally("fused", fused[:args.k])
+            return 0
+
         if not args.compare:
             hits = hybrid.search(args.search, k=args.k,
                                  include_superseded=args.include_superseded)
