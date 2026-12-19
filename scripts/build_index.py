@@ -12,6 +12,8 @@ Usage:
     python scripts/build_index.py --lexical      # BM25 only, seconds, no model
     python scripts/build_index.py --search "A320-57-1193" --leg lexical
     python scripts/build_index.py --search "A320-57-1193" --leg both
+    python scripts/build_index.py --search "A320-57-1193" --leg hybrid
+    python scripts/build_index.py --search "A320-57-1193" --compare
 """
 
 from __future__ import annotations
@@ -57,6 +59,19 @@ def gather_chunks(limit: int = 0) -> list:
     return chunks
 
 
+def show_fused(rank, hit, needle: str = "") -> None:
+    """Print a fused hit with the per-leg ranks that produced it."""
+    legs = ", ".join(f"{name}#{position}" for name, position in sorted(hit.legs.items()))
+    flag = " [SUPERSEDED]" if hit.metadata.get("superseded") else ""
+    if needle and needle in hit.text.lower():
+        flag += "  <-- contains"
+    print(f"{rank}. {hit.score:.5f}  {hit.chunk_id}  "
+          f"[{hit.metadata.get('type_family', '?')}] {hit.section}{flag}")
+    print(f"    found by: {legs}")
+    print(f"    {hit.text[:180].strip()}")
+    print()
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=0,
@@ -73,8 +88,22 @@ def main() -> int:
     ap.add_argument("--include-superseded", action="store_true")
     ap.add_argument("--lexical", action="store_true",
                     help="build only the BM25 index (seconds, no model)")
-    ap.add_argument("--leg", choices=("dense", "lexical", "both"), default="dense",
-                    help="which leg to search")
+    ap.add_argument("--leg", choices=("dense", "lexical", "both", "hybrid"),
+                    default="dense", help="which leg to search")
+    ap.add_argument("--compare", action="store_true",
+                    help="fused result side by side with each leg alone")
+    ap.add_argument("--rrf-k", type=int, default=None,
+                    help="RRF k: small favours a confident single leg, large averages")
+    ap.add_argument("--depth", type=int, default=None,
+                    help="candidates taken from each leg before fusing")
+    ap.add_argument("--weight-lexical", type=float, default=1.0)
+    ap.add_argument("--weight-dense", type=float, default=1.0)
+    ap.add_argument("--contains", metavar="TEXT", default=None,
+                    help="mark hits whose text contains TEXT, and report precision")
+    ap.add_argument("--rerank", action="store_true",
+                    help="cross-encoder rerank the fused candidates")
+    ap.add_argument("--pool", type=int, default=None,
+                    help="candidates handed to the reranker")
     args = ap.parse_args()
 
     if args.lexical:
@@ -86,6 +115,90 @@ def main() -> int:
         out = lexical.save()
         print(f"  {lexical.manifest.count} documents in {time.time() - started:.1f}s")
         print(f"  written to {out}")
+        return 0
+
+    if args.search and (args.compare or args.leg == "hybrid"):
+        from advisor.retrieval.fusion import HybridRetriever  # noqa: PLC0415
+
+        from advisor.retrieval.fusion import DEFAULT_DEPTH, DEFAULT_RRF_K  # noqa: PLC0415
+
+        hybrid = HybridRetriever.load(
+            args.index_dir,
+            k=args.rrf_k if args.rrf_k is not None else DEFAULT_RRF_K,
+            depth=args.depth if args.depth is not None else DEFAULT_DEPTH,
+            weights={"dense": args.weight_dense, "lexical": args.weight_lexical})
+        print(f"RRF k={hybrid.k}  depth={hybrid.depth}  weights={hybrid.weights}")
+        needle = (args.contains or "").lower()
+
+        def tally(label, hits):
+            if not needle:
+                return
+            n = sum(1 for x in hits if needle in x.text.lower())
+            print(f"    [{label}: {n}/{len(hits)} contain {args.contains!r}]")
+        if args.rerank:
+            import time as _time  # noqa: PLC0415
+
+            from advisor.retrieval.rerank import (  # noqa: PLC0415
+                DEFAULT_POOL, CrossEncoderReranker)
+
+            pool = args.pool or DEFAULT_POOL
+            reranker = CrossEncoderReranker(pool=pool)
+            fused = hybrid.search(args.search, k=pool,
+                                  include_superseded=args.include_superseded)
+            reranker.model                      # load before timing
+            started = _time.time()
+            hits = reranker.rerank(args.search, fused, top_n=args.k, pool=pool)
+            elapsed = _time.time() - started
+
+            print(f"--- reranked (pool {pool}, {elapsed * 1000:.0f} ms) ---")
+            for hit in hits:
+                legs = ", ".join(f"{n}#{r}" for n, r in sorted(hit.legs.items()))
+                mark = ""
+                if needle and needle in hit.text.lower():
+                    mark = "  <-- contains"
+                arrow = f"fused#{hit.fused_rank}"
+                if hit.moved:
+                    arrow += f" ({hit.moved:+d})"
+                print(f"{hit.rank}. {hit.score:8.4f}  {hit.chunk_id}  "
+                      f"[{arrow}]{mark}")
+                print(f"    found by: {legs}")
+                print(f"    {hit.text[:180].strip()}")
+                print()
+            tally("reranked", hits)
+            print()
+            print("--- fused, before reranking ---")
+            for rank, hit in enumerate(fused[:args.k], 1):
+                mark = ""
+                if needle and needle in hit.text.lower():
+                    mark = "  <-- contains"
+                print(f"{rank}. {hit.score:.5f}  {hit.chunk_id}{mark}")
+            tally("fused", fused[:args.k])
+            return 0
+
+        if not args.compare:
+            hits = hybrid.search(args.search, k=args.k,
+                                 include_superseded=args.include_superseded)
+            for rank, hit in enumerate(hits, 1):
+                show_fused(rank, hit, needle)
+            tally("fused", hits)
+            return 0
+
+        report = hybrid.explain(args.search, k=args.k,
+                                include_superseded=args.include_superseded)
+        print("--- fused (RRF) ---")
+        for rank, hit in enumerate(report["fused"], 1):
+            show_fused(rank, hit, needle)
+        tally("fused", report["fused"])
+        print()
+        for name, hits in report["legs"].items():
+            print(f"--- {name} alone ---")
+            for rank, hit in enumerate(hits, 1):
+                mark = ""
+                if needle:
+                    mark = "  <-- contains" if needle in hit.text.lower() else ""
+                print(f"{rank}. {hit.score:8.4f}  {hit.chunk_id}{mark}")
+            tally(name, hits)
+            print()
         return 0
 
     if args.search:

@@ -154,8 +154,8 @@ they occur in the corpus rather than being manufactured:
 | T-22b | Index build is reproducible and incremental: re-running on new ADs does not rebuild everything; index version + corpus hash recorded. **Caveat from T-21:** supersedure is corpus-level, so a newly added AD can change an *existing* AD's `superseded_by` — an incremental build must re-stamp the ADs the newcomer supersedes, not only index the newcomer. A full rebuild of 660 docs is cheap, so full is the default until it isn't | S | T-22 | todo |
 | T-23 | Lexical leg, built from scratch: BM25 over the same chunks, persisted beside FAISS | M | T-22 | **done** |
 | T-23b | Exact-ID handling: detect an AD/SB/revision pattern (`2024-0123`, `ATR72-32-1089`, `R1`/`R2`) in the query, then **inject** the chunks containing it into the candidate pool and **pin** the canonical ones after reranking. Not a score boost — see the T-23b design note below. Applied in two places, before the merge cut and after the cross-encoder, so it cannot be ranked out or reranked away | M | T-23, T-24b | todo |
-| T-24 | Merge the two candidate lists (decide and document the strategy: RRF or weighted score). **Evidence from T-22 points to RRF:** e5 cosine scores cluster in a narrow high band — 0.79 to 0.86 across hits ranging from a near-exact match to a loosely related one — so absolute thresholds are meaningless and weighted combination with unbounded BM25 scores would need arbitrary rescaling. RRF uses ranks and sidesteps both | M | T-23 | todo |
-| T-24b | Cross-encoder rerank with `cross-encoder/ms-marco-MiniLM-L-6-v2` over the merged candidates; k in / n out configurable | M | T-24 | todo |
+| T-24 | Merge the two candidate lists (decide and document the strategy: RRF or weighted score). **Evidence from T-22 points to RRF:** e5 cosine scores cluster in a narrow high band — 0.79 to 0.86 across hits ranging from a near-exact match to a loosely related one — so absolute thresholds are meaningless and weighted combination with unbounded BM25 scores would need arbitrary rescaling. RRF uses ranks and sidesteps both | M | T-23 | **done** |
+| T-24b | Cross-encoder rerank with `cross-encoder/ms-marco-MiniLM-L-6-v2` over the merged candidates; pool in / n out configurable | M | T-24 | **done** |
 | T-25 | Filters: aircraft type, target, status — superseded excluded by default and labelled when returned | S | T-21 | todo |
 | T-25b | One retrieval interface both search tools call, so the agent never touches FAISS or BM25 directly (keeps the roadmap's index split a data change, not a code change) | S | T-24b | todo |
 | T-26 | Retrieval benchmark: dense-only vs hybrid vs hybrid+rerank on the exact-reference queries | M | T-24b, T-54 | todo |
@@ -229,6 +229,90 @@ silently drop every chunk of the other kind.
 
 The short-section merge path now uses `dataclasses.replace` instead of rebuilding the
 `Chunk` by hand, which had already dropped a field once.
+
+### T-24b findings
+
+**The prediction in the T-23b design note was wrong, and the measurement says so.** That
+note argued `ms-marco` was trained on web search where nothing turns on a 12-character
+part number, so it would have no reason to treat `A320-57-1193` as decisive and might
+bury it. It does the opposite: reranking raised precision@10 from **5/10 to 7/10** on that
+query and promoted a chunk containing the reference from fused rank 8 to rank 1.
+
+**Pool size is the dominant lever — far more than any scoring change.** The best chunk in
+the corpus for `A320-57-1193` is `2016-0238::ref-publications`, the entry naming the SB and
+every one of its revisions. It arrives at **fused rank 45**:
+
+| pool | latency | p@10 | rank of that chunk |
+|---|---|---|---|
+| 10 | 488 ms | 6/10 | not scored |
+| 20 | 832 ms | 7/10 | **not scored** |
+| **30** | **970 ms** | 7/10 | **1** |
+| 50 | 1308 ms | 7/10 | 1 |
+| 80 | 2059 ms | 7/10 | 1 |
+
+Below pool 30 that chunk is never scored, so no amount of reranking can reach it; above 30
+nothing improves and latency keeps climbing. Default pool raised from 20 to 30. This is the
+same lesson as the fusion `k` finding from the other direction: **recall into the next stage
+decides the outcome, ordering only shuffles what survived.**
+
+**What this does to T-23b.** The pin is insurance, not load-bearing — the cross-encoder
+already promotes chunks containing the identifier rather than burying them. The injection
+half still matters, but less than expected: widening the pool to 30 achieved what injection
+was meant to guarantee, on this query. T-23b should be re-scoped once T-26 has the full
+test set, and may shrink to detection plus a modest pool widening for identifier queries.
+
+**Reranking is the first real latency cost.** ~970 ms per query at pool 30 on CPU, excluding
+model load. Everything before it was milliseconds. The agent will wait on this, so it is the
+number to watch if query latency becomes a complaint.
+
+**Reranking preserved what fusion got right.** On `broken rudder pedal rod` it reordered
+within AD 2010-0063-E, lifting the `Reason` chunk above `Required Action` — defensible, since
+the query describes the failure rather than the remedy. On `MSN 1589` it moved the correct
+applicability chunk from fused rank 2 to rank 1. Neither case regressed.
+
+### T-24 findings
+
+**The RRF paper's k=60 is wrong for this corpus.** `k` sets how fast a hit's contribution
+decays with rank: large `k` averages democratically, small `k` lets one confident leg carry
+an answer. 60 was tuned for TREC web retrieval, where dozens of documents are relevant.
+Here most queries have exactly one right chunk, so flattening rank 1's advantage is
+precisely wrong. Rank of the correct chunk, measured on the built index:
+
+| query | dense | lexical | k=5 | k=10 | k=30 | k=60 |
+|---|---|---|---|---|---|---|
+| `A320-57-1193` | — | 1 | 2 | 3 | 5 | **9** |
+| `broken rudder pedal rod` | 1 | 1 | 1 | 1 | 1 | 1 |
+| `what buffer applies to an emergency AD` | 1 | 1 | 1 | 1 | 1 | 1 |
+| `MSN 1589` | — | 1 | 2 | 2 | 2 | 3 |
+
+Lower `k` is better or equal in every case and never worse. Where both legs agree, `k` is
+irrelevant; where only one leg finds the answer, `k=60` buries it. Default changed to 10 —
+`k=5` measured marginally better, but choosing the argmax of four queries is overfitting,
+and 10 is within one rank of it throughout. **T-26 settles the value against the full test
+set.**
+
+**Fusion really does dilute a leg that was right.** Predicted at T-23, now measured. On
+`A320-57-1193` the lexical leg returns 10/10 chunks containing the reference and dense
+returns 0/10. At `k=60` the fused list scored 7/10 and the single best chunk fell from
+lexical rank 1 to fused rank **9** — beaten by a chunk dense ranked 2nd and lexical ranked
+50th, which does not contain the identifier at all. Agreement-on-mediocre beat
+certainty-from-one.
+
+**`k` changes the order inside the candidate pool, not its contents.** Across `k` from 5 to
+60, precision@20 stays at 9–11 while the best chunk's rank moves from 2 to 9. Since T-24b
+rescores the whole pool, fusion's obligation is **recall into the pool**; ordering within it
+is the reranker's problem. That reframing settled what to assert.
+
+**Two tests here were wrong before the code was.** The first asked only whether any of the
+top 5 contained the identifier — it passed while fusion was demoting the best chunk from
+rank 1 to rank 9. The second then asserted fused precision@10 within 2 of the better leg,
+and failed at 5/10 against 10/10: that one was wrong in principle, because mixing a leg
+that found nothing relevant into one that found everything *must* lower precision. Replaced
+with a rank ceiling per query and a recall-into-the-pool check.
+
+**Every fused hit records which legs found it and at what rank** (`legs`, `leg_scores`),
+because the fused score alone cannot answer T-26's question: did the hybrid win because the
+legs agreed, or because one carried it against the other?
 
 ### T-23b design note — why exact-ID is not a score boost
 
@@ -600,9 +684,10 @@ text in the same order and loading refuses them if they drift.
 The hybrid is already earning its place: dense cannot find SB `A320-57-1193` — it returns
 five other Airbus SB references instead — and BM25 ranks it first. That case is a test.
 
-Next is T-24 (merge, with the evidence pointing to RRF), then T-24b (rerank). T-23b now
-depends on both: exact-ID handling is injection before the merge cut plus a metadata pin
-after reranking, not a score boost — see the T-23b design note.
+Next is T-25 (filters) and T-25b (one retrieval interface). T-23b now
+is re-scoped: the cross-encoder turned out to promote identifier matches rather than bury
+them, so the pin is insurance and the pool width did most of the work the injection was
+meant to do. See the T-24b findings.
 
 The two T-20 leftovers are closed: appendices are their own sections, and no chunk exceeds
 the cap. See the T-21b findings.
