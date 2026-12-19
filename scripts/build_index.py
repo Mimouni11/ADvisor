@@ -9,6 +9,9 @@ Usage:
     python scripts/build_index.py                # the whole corpus
     python scripts/build_index.py --check        # is the existing index stale?
     python scripts/build_index.py --search "rudder pedal rod inspection"
+    python scripts/build_index.py --lexical      # BM25 only, seconds, no model
+    python scripts/build_index.py --search "A320-57-1193" --leg lexical
+    python scripts/build_index.py --search "A320-57-1193" --leg both
 """
 
 from __future__ import annotations
@@ -68,21 +71,44 @@ def main() -> int:
                     help="search the existing index and print the top hits")
     ap.add_argument("-k", type=int, default=5)
     ap.add_argument("--include-superseded", action="store_true")
+    ap.add_argument("--lexical", action="store_true",
+                    help="build only the BM25 index (seconds, no model)")
+    ap.add_argument("--leg", choices=("dense", "lexical", "both"), default="dense",
+                    help="which leg to search")
     args = ap.parse_args()
 
+    if args.lexical:
+        from advisor.retrieval.lexical import LexicalIndex  # noqa: PLC0415
+
+        print("building BM25 from the chunk records the dense build wrote ...")
+        started = time.time()
+        lexical = LexicalIndex.build_from_index(args.index_dir)
+        out = lexical.save()
+        print(f"  {lexical.manifest.count} documents in {time.time() - started:.1f}s")
+        print(f"  written to {out}")
+        return 0
+
     if args.search:
-        index = DenseIndex.load(args.index_dir)
-        hits = index.search(args.search, k=args.k,
-                            include_superseded=args.include_superseded)
-        if not hits:
-            print("no hits")
-            return 0
-        for rank, hit in enumerate(hits, 1):
-            flag = " [SUPERSEDED]" if hit.metadata.get("superseded") else ""
-            print(f"{rank}. {hit.score:.4f}  {hit.chunk_id}  "
-                  f"[{hit.metadata.get('type_family', '?')}] "
-                  f"{hit.section}{flag}")
-            print(f"    {hit.text[:200].strip()}\n")
+        legs = []
+        if args.leg in ("dense", "both"):
+            legs.append(("dense", DenseIndex.load(args.index_dir)))
+        if args.leg in ("lexical", "both"):
+            from advisor.retrieval.lexical import LexicalIndex  # noqa: PLC0415
+            legs.append(("lexical", LexicalIndex.load(index_dir=args.index_dir)))
+
+        for name, index in legs:
+            print(f"--- {name} ---")
+            hits = index.search(args.search, k=args.k,
+                                include_superseded=args.include_superseded)
+            if not hits:
+                print("no hits\n")
+                continue
+            for rank, hit in enumerate(hits, 1):
+                flag = " [SUPERSEDED]" if hit.metadata.get("superseded") else ""
+                print(f"{rank}. {hit.score:.4f}  {hit.chunk_id}  "
+                      f"[{hit.metadata.get('type_family', '?')}] "
+                      f"{hit.section}{flag}")
+                print(f"    {hit.text[:200].strip()}\n")
         return 0
 
     if args.check:
@@ -124,6 +150,16 @@ def main() -> int:
     print(f"  {manifest.count} vectors, dim {manifest.dimension}, "
           f"{elapsed:.1f}s ({manifest.count / max(elapsed, 0.001):.1f} chunks/s)")
     print(f"  written to {out}")
+
+    # BM25 takes seconds and must index the same chunks, so it is built here
+    # rather than left as a separate step someone can forget.
+    from advisor.retrieval.lexical import LexicalIndex  # noqa: PLC0415
+
+    started = time.time()
+    lexical = LexicalIndex.build_from_index(args.index_dir)
+    lexical_out = lexical.save()
+    print(f"  BM25: {lexical.manifest.count} documents in "
+          f"{time.time() - started:.1f}s, written to {lexical_out}")
     if args.limit:
         print("  NOTE: partial index (--limit). Supersedure links are incomplete.")
     return 0

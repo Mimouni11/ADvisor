@@ -246,7 +246,7 @@ class DenseIndex:
             record = self._records[int(position)]
             if not include_superseded and record.get("superseded"):
                 continue
-            if filters and not _matches(record, filters):
+            if filters and not matches_filters(record, filters):
                 continue
             hits.append(Hit(
                 chunk_id=record.get("chunk_id", ""),
@@ -259,8 +259,12 @@ class DenseIndex:
         return hits
 
 
-def _matches(record: dict, filters: dict[str, Any]) -> bool:
-    """Every filter must match. A list value means "any of these"."""
+def matches_filters(record: dict, filters: dict[str, Any]) -> bool:
+    """Every filter must match. A list value means "any of these".
+
+    Shared with the lexical leg: the two legs must agree on what a filter means,
+    or T-24 merges two lists that were narrowed differently.
+    """
     for key, wanted in filters.items():
         value = record.get(key)
         if isinstance(wanted, (list, tuple, set)):

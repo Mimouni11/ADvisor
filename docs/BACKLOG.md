@@ -152,9 +152,9 @@ they occur in the corpus rather than being manufactured:
 | T-21b | Chunking cleanup before the index exists: appendices split off from the section that absorbed them, and the size cap made a real invariant | S | T-20 | **done** |
 | T-22 | Dense leg: encode chunks with `intfloat/e5-base-v2` (mind its `query:` / `passage:` prefixes), build the FAISS index, persist it with the chunk metadata alongside | M | T-21 | **done** |
 | T-22b | Index build is reproducible and incremental: re-running on new ADs does not rebuild everything; index version + corpus hash recorded. **Caveat from T-21:** supersedure is corpus-level, so a newly added AD can change an *existing* AD's `superseded_by` — an incremental build must re-stamp the ADs the newcomer supersedes, not only index the newcomer. A full rebuild of 660 docs is cheap, so full is the default until it isn't | S | T-22 | todo |
-| T-23 | Lexical leg, built from scratch: BM25 over the same chunks, persisted beside FAISS | M | T-22 | todo |
-| T-23b | Exact-ID matching: regex for AD/SB/revision patterns (`2024-0123`, `ATR72-32-1089`, `R1`/`R2`) in the query, with a score boost when the pattern appears verbatim in a chunk | M | T-23 | todo |
-| T-24 | Merge the two candidate lists (decide and document the strategy: RRF or weighted score). **Evidence from T-22 points to RRF:** e5 cosine scores cluster in a narrow high band — 0.79 to 0.86 across hits ranging from a near-exact match to a loosely related one — so absolute thresholds are meaningless and weighted combination with unbounded BM25 scores would need arbitrary rescaling. RRF uses ranks and sidesteps both | M | T-23b | todo |
+| T-23 | Lexical leg, built from scratch: BM25 over the same chunks, persisted beside FAISS | M | T-22 | **done** |
+| T-23b | Exact-ID handling: detect an AD/SB/revision pattern (`2024-0123`, `ATR72-32-1089`, `R1`/`R2`) in the query, then **inject** the chunks containing it into the candidate pool and **pin** the canonical ones after reranking. Not a score boost — see the T-23b design note below. Applied in two places, before the merge cut and after the cross-encoder, so it cannot be ranked out or reranked away | M | T-23, T-24b | todo |
+| T-24 | Merge the two candidate lists (decide and document the strategy: RRF or weighted score). **Evidence from T-22 points to RRF:** e5 cosine scores cluster in a narrow high band — 0.79 to 0.86 across hits ranging from a near-exact match to a loosely related one — so absolute thresholds are meaningless and weighted combination with unbounded BM25 scores would need arbitrary rescaling. RRF uses ranks and sidesteps both | M | T-23 | todo |
 | T-24b | Cross-encoder rerank with `cross-encoder/ms-marco-MiniLM-L-6-v2` over the merged candidates; k in / n out configurable | M | T-24 | todo |
 | T-25 | Filters: aircraft type, target, status — superseded excluded by default and labelled when returned | S | T-21 | todo |
 | T-25b | One retrieval interface both search tools call, so the agent never touches FAISS or BM25 directly (keeps the roadmap's index split a data change, not a code change) | S | T-24b | todo |
@@ -229,6 +229,112 @@ silently drop every chunk of the other kind.
 
 The short-section merge path now uses `dataclasses.replace` instead of rebuilding the
 `Chunk` by hand, which had already dropped a field once.
+
+### T-23b design note — why exact-ID is not a score boost
+
+Written during T-23, from measurements on the built index. Recorded before implementation
+because the obvious design is wrong in two separate ways.
+
+**A boost cannot survive the reranker.** The cross-encoder at T-24b does not adjust fused
+scores, it replaces them: it rescores every (query, passage) pair and re-sorts. Any boost
+applied at T-23b or T-24 only decides which candidates reach the reranker, and is gone
+after it. `ms-marco-MiniLM-L-6-v2` was trained on web search, where nothing hinges on a
+12-character part number, so it has no reason to treat `A320-57-1193` as decisive and may
+well prefer a fluent paragraph about Airbus bulletins over the terse row that contains it.
+
+**A boost cannot survive the merge cut either.** If the chunk that literally contains the
+identifier fuses at rank 25 and the merge keeps 20, nothing downstream can recover it —
+the reranker never sees it and there is nothing to pin. Ranking cannot fix a recall
+failure.
+
+So an exact identifier is not a relevance signal at all. It is an **intent constraint**:
+"what does SB A320-57-1193 require?" does not mean "find passages resembling this", it
+means "return *that* document". Encoding a constraint as a score is exactly what lets a
+later stage renormalise it away. Hence two touch points, neither of them a score:
+
+1. **Injection, before the merge cut.** Look the identifier up directly — identifier to
+   chunk ids, from an inverted index built at index time, or a substring scan, which is
+   milliseconds over 5,574 chunks. Union the result into the candidate pool regardless of
+   dense or BM25 rank. This is retrieval, so fused rank never gets to exclude it.
+2. **Pin, after reranking**, capped at ~3 chunks so a multi-part AD cannot crowd out
+   everything else.
+
+**What to pin, measured.** "Everything containing it" is unworkable, and the corpus says
+so plainly:
+
+| identifier | chunks containing it | across ADs | its own AD's chunks |
+|---|---|---|---|
+| `A320-57-1193` | 44 | 19 | 0 |
+| `A320-57-1186` | 14 | 5 | 0 |
+| `ATR72-27-1059` | 2 | 1 | 0 |
+| `2010-0063-E` | 4 | 2 | 1 |
+| `2020-0227R1` | 1 | 1 | 1 |
+
+44 chunks would *be* the answer set at any sane k, leaving the reranker nothing to do, and
+most of them are passing mentions — "Group 1 aeroplanes do not have Airbus SB A320-57-1193
+embodied" is an applicability condition inside a different AD, not a statement of what that
+SB requires.
+
+The split follows the last column, and it is an asymmetry this project created:
+
+- **AD numbers have a canonical home.** Pin on **metadata equality** (`ad_number` equals the
+  identifier), not text containment. `2020-0227R1` gives exactly one chunk; `2010-0063-E`
+  gives one of its four, the other three being the superseding AD citing it. Bounded,
+  unambiguous, and precisely what T-21's metadata exists for.
+- **SB numbers have no home at all.** `own-AD chunks = 0` for every SB, because T-12 was
+  dropped and no SB documents were ever written. There is no "the SB A320-57-1193 chunk" to
+  pin, so pinning is the wrong instrument: guarantee presence by injection and let the
+  reranker order among the mentions, preferring sections where the SB is the subject
+  (`Required Action`, `Ref. Publications`) over appendix tables listing it as a condition.
+
+**Consequence for T-54.** "What does SB A320-57-1193 require?" is structurally
+unanswerable from this corpus. The honest answer names which ADs reference it and under
+what condition. That is not a defect to engineer around — it is the no-answer behaviour
+policy §8.3 and the design doc's no-answer query type call for, and it should be written
+into the test set deliberately rather than discovered at evaluation time.
+
+### T-23 findings
+
+**The hybrid justifies itself on one query.** `A320-57-1193` is an SB reference. The dense
+leg returns five chunks that all *look* like Airbus SB references — `A320-53-1542`,
+`A320-52-1203`, `A320-22-1153`, `A320-53-1292` — and **not one contains the bulletin
+asked for**. The embedding captures "this is an Airbus SB number" and discards which one,
+which is exactly the distinction the question turns on. BM25 ranks it first:
+`2019-0122::definitions`, reading "Group 1 aeroplanes do not have Airbus Service Bulletin
+(SB) A320-57-1193 embodied". Kept as a test that asserts the dense leg still fails — if it
+ever starts passing, the lexical leg is costing more than it buys and T-26 should say so.
+
+**The obvious case was the wrong one.** A bare serial number looks like what dense should
+fail on. It does not: `TS-2080` returns the appendix chunk containing it at rank 1. But
+hits 2–5 are other serial tables that do *not* contain it, and the spread is 0.839 to
+0.810 — dense is matching **the shape of a serial-number table, not the serial**. It got
+the right answer for a weak reason. BM25 ranks the same chunk first at 20.2 against 14.2, a
+real separation. Recorded as its own test, because "dense fails on exact tokens" is a
+plausible assumption that this corpus contradicts.
+
+That contradiction is further evidence for RRF at T-24: both legs can agree on the right
+chunk while only one is *confident*. Score-weighted merging reads 0.839-vs-0.810 as a
+near-tie; rank fusion reads two rank-1 agreements as strong.
+
+**The tokeniser emits compound identifiers whole and split.** `A320-57-1193` becomes
+`a320-57-1193`, `a320`, `57`, `1193`. The whole form separates `A320-57-1186` from
+`A320-57-1187` — the near-identical pair T-11 found, one character apart and both real.
+The parts keep a query written "A320 57 1193" from missing entirely.
+
+**No stopword list.** BM25's IDF already discounts common words, and a hand-written list is
+one more place a token that mattered gets dropped silently. "A" is a stopword, `A320` is
+not, and that line is not worth guessing at.
+
+**Tokens are persisted, not a pickled BM25 object**, which breaks silently when rank_bm25
+or Python moves. Rebuilding from tokens takes 1.2s for 5,574 documents — the whole lexical
+build is seconds, so unlike the dense leg it can be iterated on freely.
+
+**Loading refuses a lexical index out of step with the chunk file**, by count and by chunk
+order. If the legs drift, T-24 merges scores against the wrong passages and nothing about
+the output looks wrong.
+
+Slow tests moved from an `ADVISOR_SLOW_TESTS` environment variable to a pytest marker:
+`uv run pytest` skips them, `uv run pytest -m slow` runs them, `-m ""` runs everything.
 
 ### T-22 findings
 
@@ -408,7 +514,7 @@ run in parallel with corpus collection while Phase 1 is blocked.
 | T-51 | 16 one-tool queries | M | T-15, T-10 | todo |
 | T-52 | 10 sequential composite queries — built on **exemption-only SBs** (shortlist ranks 1–13); applicability comes from the AD text | M | T-15, T-11 | todo |
 | T-53 | 6 no-answer queries — non-applicable AD, aircraft not in fleet, plus **1–2 gap SBs** from `sb_gaps.csv` ("what does SB X require?" → the corpus does not say) | S | T-15, T-11 | todo |
-| T-54 | 6 exact-reference queries — **described SBs** (shortlist ranks 14–25), the A320 near-identical pairs (`A320-57-1186`/`1187`, `A320-25-1557`/`25A1555`), and AD revisions R1 vs R2 | S | T-11 | todo |
+| T-54 | 6 exact-reference queries — **described SBs** (shortlist ranks 14–25), the A320 near-identical pairs (`A320-57-1186`/`1187`, `A320-25-1557`/`25A1555`), and AD revisions R1 vs R2. **From T-23b:** an SB has no chunk of its own in this corpus, so "what does SB X require?" must be scored as a no-answer naming the ADs that reference it, not as a retrieval failure | S | T-11 | todo |
 | T-55 | 6 parallel composite queries | S | T-13, T-15 | todo |
 | T-56 | 4 no-tool + 4 out-of-scope queries | S | — | todo |
 
@@ -486,10 +592,17 @@ and the policy manual into 32 clause-level chunks, all emitting the same `Chunk`
 same flat filter keys, so one index holds both. Metadata coverage is 97–99% on the fields
 retrieval filters on.
 
-T-22 is done: 5,574 chunks encode with `e5-base-v2` into a FAISS index that searches,
-filters and reports its own staleness. A known-item check — "broken rudder pedal rod" —
-returns 2010-0063-E's required-action chunk first. Next is T-23 (BM25 over the same
-chunks).
+T-22 and T-23 are done: both retrieval legs exist over the same 5,574 chunks. The dense
+leg encodes with `e5-base-v2` into FAISS (21 min on CPU); the lexical leg is BM25 built
+from the chunk records the dense build writes (1.2s), so the two provably index the same
+text in the same order and loading refuses them if they drift.
+
+The hybrid is already earning its place: dense cannot find SB `A320-57-1193` — it returns
+five other Airbus SB references instead — and BM25 ranks it first. That case is a test.
+
+Next is T-24 (merge, with the evidence pointing to RRF), then T-24b (rerank). T-23b now
+depends on both: exact-ID handling is injection before the merge cut plus a metadata pin
+after reranking, not a score boost — see the T-23b design note.
 
 The two T-20 leftovers are closed: appendices are their own sections, and no chunk exceeds
 the cap. See the T-21b findings.
