@@ -603,6 +603,41 @@ here, not inherited.
 
 ## Phase 3 findings
 
+### T-30, T-31, T-32, T-34 and T-35 findings
+
+The two search tools are thin over T-25b's interface and `get_aircraft` is a JSON read.
+Almost all the work was in the two cross-cutting tasks, which is why they were done in the
+same branch: retrofitting an error shape onto tools that already exist is worse than
+building it in.
+
+**An agent cannot catch an exception.** It sees whatever a tool returns, so a tool that
+raises on an unknown tail either kills the run or arrives as a traceback the model has to
+interpret. Every failure is a value with a code to branch on and a sentence a person can
+read: unknown tail, missing registry, unreadable JSON, empty query, invalid filter, missing
+index.
+
+**Finding nothing and being asked wrongly are different answers, and the distinction is the
+whole point.** An empty search answered the question — nothing in the corpus matches. A
+misspelt filter did not. Collapsing them produces this system's worst failure, an engineer
+reading "nothing found" as "no AD applies". So an empty result keeps `ok: true` and says
+explicitly "no passage was found, not that no requirement exists", while an invalid filter
+comes back `ok: false`.
+
+**The descriptions are where the agent's routing lives.** The two search tools answer
+superficially similar questions — "what is the inspection interval?" could mean the AD or
+the manual — and the model chooses from the descriptions alone. Each states when *not* to
+use it and names the other, and the policy description carries §6.1 so a model cannot quote
+the manual as if it set a compliance time.
+
+**A tail number is normalised before matching**, because it arrives from model output.
+Failing on `"  ts-imh "` would be a parsing accident reported as a fleet fact.
+
+**Counters travel with the date they were read.** An answer about remaining hours cannot be
+checked without it.
+
+**A superseded label travels in the row and in a top-level `notes` list.** The boolean is
+invisible to a model composing a reply; the sentence is not.
+
 ### T-33 findings
 
 **The policy does not cover every AD in the corpus.** §3.4 defines the internal due point
@@ -656,12 +691,12 @@ wrong date. Worth a test-set case in T-54.
 
 | ID | Task | Size | Depends on | Status |
 |----|------|------|------------|--------|
-| T-30 | `search_directives` (query, aircraft_type, target, include_superseded) | M | T-24, T-25 | todo |
-| T-31 | `search_policy` (query) over the policy tag of the same index | S | T-24, T-13 | todo |
-| T-32 | `get_aircraft` (tail_number) over the fleet registry — **JSON, not SQLite**: T-14 chose JSON and `data/fleet/fleet.json` is what exists | S | T-15 | todo |
+| T-30 | `search_directives` (query, aircraft_type, target, include_superseded) | M | T-24, T-25 | **done** |
+| T-31 | `search_policy` (query) over the policy tag of the same index | S | T-24, T-13 | **done** |
+| T-32 | `get_aircraft` (tail_number) over the fleet registry — **JSON, not SQLite**: T-14 chose JSON and `data/fleet/fleet.json` is what exists | S | T-15 | **done** |
 | T-33 | `compute_compliance`: whichever-first **and whichever-later** across FH / cycles / months, reference point, buffer %, overdue flag | M | — | **done** |
-| T-34 | Structured errors for every tool: unknown tail, missing limit, invalid date — returned, never raised | S | T-30..T-33 | todo |
-| T-35 | Tool descriptions carrying their exclusion condition ("do not use when…") | S | T-30..T-33 | todo |
+| T-34 | Structured errors for every tool: unknown tail, missing limit, invalid date — returned, never raised | S | T-30..T-33 | **done** |
+| T-35 | Tool descriptions carrying their exclusion condition ("do not use when…") | S | T-30..T-33 | **done** |
 
 **T-33 has no dependencies** — it's pure calculation and fully unit-testable. Good task to
 run in parallel with corpus collection while Phase 1 is blocked.
