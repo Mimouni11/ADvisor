@@ -156,8 +156,8 @@ they occur in the corpus rather than being manufactured:
 | T-23b | Exact-ID handling: detect an AD/SB/revision pattern (`2024-0123`, `ATR72-32-1089`, `R1`/`R2`) in the query, then **inject** the chunks containing it into the candidate pool and **pin** the canonical ones after reranking. Not a score boost — see the T-23b design note below. Applied in two places, before the merge cut and after the cross-encoder, so it cannot be ranked out or reranked away | M | T-23, T-24b | todo |
 | T-24 | Merge the two candidate lists (decide and document the strategy: RRF or weighted score). **Evidence from T-22 points to RRF:** e5 cosine scores cluster in a narrow high band — 0.79 to 0.86 across hits ranging from a near-exact match to a loosely related one — so absolute thresholds are meaningless and weighted combination with unbounded BM25 scores would need arbitrary rescaling. RRF uses ranks and sidesteps both | M | T-23 | **done** |
 | T-24b | Cross-encoder rerank with `cross-encoder/ms-marco-MiniLM-L-6-v2` over the merged candidates; pool in / n out configurable | M | T-24 | **done** |
-| T-25 | Filters: aircraft type, target, status — superseded excluded by default and labelled when returned | S | T-21 | todo |
-| T-25b | One retrieval interface both search tools call, so the agent never touches FAISS or BM25 directly (keeps the roadmap's index split a data change, not a code change) | S | T-24b | todo |
+| T-25 | Filters: aircraft type, target, status — superseded excluded by default and labelled when returned | S | T-21 | **done** |
+| T-25b | One retrieval interface both search tools call, so the agent never touches FAISS or BM25 directly (keeps the roadmap's index split a data change, not a code change) | S | T-24b | **done** |
 | T-26 | Retrieval benchmark: dense-only vs hybrid vs hybrid+rerank on the exact-reference queries | M | T-24b, T-54 | todo |
 
 **T-26 is the one measurement the design doc promises explicitly** ("measured, not assumed").
@@ -229,6 +229,45 @@ silently drop every chunk of the other kind.
 
 The short-section merge path now uses `dataclasses.replace` instead of rebuilding the
 `Chunk` by hand, which had already dropped a field once.
+
+### T-25 and T-25b findings
+
+The filters themselves had existed since T-22. What was missing was everything around them
+that fails without saying so.
+
+**A misspelt filter key returned nothing.** `{"type_familly": "A320"}` matches no chunk, and
+an empty result is indistinguishable from "no AD covers this" — which an engineer reads as
+"nothing applies". That is the most dangerous answer this system can produce and nothing
+marked it. Unknown keys and unknown values now raise before the index is touched, naming
+what is allowed.
+
+**Superseded results had a flag and no words.** Policy §7.3 requires any reference to a
+superseded AD to be labelled as such, and a boolean in metadata never reaches whatever
+quotes the passage. Results now carry the sentence — "SUPERSEDED — 2010-0063-E was replaced
+by 2012-0064 and imposes no current requirement" — with separate wording for the 57 whose
+replacement lies outside the corpus.
+
+**A type filter would have hidden the policy manual.** Policy chunks carry
+`type_family: "all"` because the manual governs every aircraft, so narrowing to "ATR 72"
+excluded it entirely and `search_policy` with a type filter would have returned nothing.
+Filters on `type_family` and `target` now widen to admit `"all"`.
+
+**`clause` and `procedure` were in `extras`, which never reaches the index.** Every policy
+citation came out as a bare "MPM-AD" instead of "MPM-AD §3.3 (PRO-AD-010)". They are flat
+fields now, per T-21's rule that anything retrieval or an answer needs is flat.
+
+**The test for that citation was worthless and passed anyway.** It hand-built the metadata
+dict with `clause` and `procedure` in it, so it asserted the formatting worked on data the
+system never produces. That is the third time in this project a hand-written fixture passed
+while the real path was broken — the chunker boilerplate, the appendix fixture, now this.
+The test builds its result from a real policy chunk, and a second test asserts those fields
+reach `metadata()` at all.
+
+**Metadata can be refreshed without re-encoding.** Adding two fields left the vectors valid,
+because the chunk *text* did not change — only the columns beside it. Re-encoding 5,574
+chunks for that would have cost 21 minutes. The refresh checks chunk count, ids, order and
+corpus hash before writing, and refuses otherwise: new metadata against old vectors would
+silently attach every hit to the wrong passage. This is the first real piece of T-22b.
 
 ### T-24b findings
 
@@ -684,7 +723,8 @@ text in the same order and loading refuses them if they drift.
 The hybrid is already earning its place: dense cannot find SB `A320-57-1193` — it returns
 five other Airbus SB references instead — and BM25 ranks it first. That case is a test.
 
-Next is T-25 (filters) and T-25b (one retrieval interface). T-23b now
+Phase 2 is now complete except T-22b (incremental rebuild) and T-26 (the benchmark, which
+waits on T-54's test set). Next is Phase 3, the agent's tools. T-23b now
 is re-scoped: the cross-encoder turned out to promote identifier matches rather than bury
 them, so the pin is insurance and the pool width did most of the work the injection was
 meant to do. See the T-24b findings.
