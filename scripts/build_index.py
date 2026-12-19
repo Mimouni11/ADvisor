@@ -10,15 +10,19 @@ Usage:
     python scripts/build_index.py --check        # is the existing index stale?
     python scripts/build_index.py --search "rudder pedal rod inspection"
     python scripts/build_index.py --lexical      # BM25 only, seconds, no model
+    python scripts/build_index.py --refresh-metadata   # rewrite metadata, keep vectors
     python scripts/build_index.py --search "A320-57-1193" --leg lexical
     python scripts/build_index.py --search "A320-57-1193" --leg both
     python scripts/build_index.py --search "A320-57-1193" --leg hybrid
     python scripts/build_index.py --search "A320-57-1193" --compare
+    python scripts/build_index.py --search "planning buffer" --retriever --policy-only
+    python scripts/build_index.py --search "rudder" --retriever --type "ATR 72"
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from pathlib import Path
@@ -72,6 +76,67 @@ def show_fused(rank, hit, needle: str = "") -> None:
     print()
 
 
+def refresh_metadata(index_dir: Path) -> int:
+    """Rewrite the chunk records without re-encoding anything.
+
+    A metadata field added after the index was built leaves the vectors valid --
+    the chunk text did not change -- but the stored records stale. Re-encoding
+    5,574 chunks to add a column would cost 21 minutes for nothing.
+
+    The chunk ids and their order are checked against what the vectors were
+    built from. If those differ, the text changed too and only a real rebuild
+    will do: writing new metadata against old vectors would silently attach
+    every hit to the wrong passage.
+    """
+    from advisor.retrieval.dense import (  # noqa: PLC0415
+        CHUNKS_FILE, MANIFEST_FILE, corpus_hash)
+    from advisor.retrieval.lexical import LexicalIndex  # noqa: PLC0415
+
+    index_dir = Path(index_dir)
+    stored_path = index_dir / CHUNKS_FILE
+    if not stored_path.exists():
+        print(f"no index at {index_dir} -- nothing to refresh")
+        return 1
+
+    raw = stored_path.read_text(encoding="utf-8")
+    stored = [json.loads(line) for line in raw.split("\n") if line.strip()]
+    print(f"re-chunking to refresh {len(stored)} records ...")
+    chunks = gather_chunks()
+
+    if len(chunks) != len(stored):
+        print(f"chunk count changed ({len(stored)} -> {len(chunks)}): "
+              f"the corpus itself changed, so rebuild")
+        return 1
+
+    old_ids = [r.get("chunk_id") for r in stored]
+    new_ids = [c.chunk_id for c in chunks]
+    if old_ids != new_ids:
+        at = next(i for i, (a, b) in enumerate(zip(old_ids, new_ids)) if a != b)
+        print(f"chunk ids differ from position {at} "
+              f"({old_ids[at]} -> {new_ids[at]}): rebuild")
+        return 1
+
+    manifest = json.loads((index_dir / MANIFEST_FILE).read_text(encoding="utf-8"))
+    if corpus_hash(chunks) != manifest["corpus_hash"]:
+        print("chunk text changed, so the vectors are stale too: rebuild")
+        return 1
+
+    added = sorted(set(chunks[0].metadata()) - set(stored[0]))
+    with stored_path.open("w", encoding="utf-8", newline="\n") as handle:
+        for chunk in chunks:
+            handle.write(json.dumps(
+                {"text": chunk.text, **chunk.metadata()}, ensure_ascii=False))
+            handle.write("\n")
+    print(f"refreshed {len(chunks)} records, vectors untouched")
+    if added:
+        print(f"  new fields: {', '.join(added)}")
+
+    lexical = LexicalIndex.build_from_index(index_dir)
+    lexical.save()
+    print(f"  BM25 rebuilt over the same {lexical.manifest.count} documents")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=0,
@@ -104,7 +169,21 @@ def main() -> int:
                     help="cross-encoder rerank the fused candidates")
     ap.add_argument("--pool", type=int, default=None,
                     help="candidates handed to the reranker")
+    ap.add_argument("--retriever", action="store_true",
+                    help="search through the one retrieval interface the tools use")
+    ap.add_argument("--type", dest="aircraft_type", default=None,
+                    help="aircraft type filter, e.g. \"ATR 72\"")
+    ap.add_argument("--target", default=None,
+                    help="aircraft | engine | propeller | appliance")
+    ap.add_argument("--policy-only", action="store_true")
+    ap.add_argument("--directives-only", action="store_true")
+    ap.add_argument("--no-rerank", action="store_true")
+    ap.add_argument("--refresh-metadata", action="store_true",
+                    help="rewrite chunk metadata without re-encoding")
     args = ap.parse_args()
+
+    if args.refresh_metadata:
+        return refresh_metadata(args.index_dir)
 
     if args.lexical:
         from advisor.retrieval.lexical import LexicalIndex  # noqa: PLC0415
@@ -115,6 +194,34 @@ def main() -> int:
         out = lexical.save()
         print(f"  {lexical.manifest.count} documents in {time.time() - started:.1f}s")
         print(f"  written to {out}")
+        return 0
+
+    if args.search and args.retriever:
+        from advisor.retrieval.retriever import FilterError, Retriever  # noqa: PLC0415
+
+        retriever = Retriever(args.index_dir, rerank=not args.no_rerank,
+                              pool=args.pool)
+        doc_type = ("policy" if args.policy_only
+                    else "ad" if args.directives_only else None)
+        try:
+            results = retriever.search(
+                args.search, k=args.k, aircraft_type=args.aircraft_type,
+                target=args.target, doc_type=doc_type,
+                include_superseded=args.include_superseded)
+        except FilterError as error:
+            print(f"filter rejected: {error}")
+            return 2
+
+        if not results:
+            print("no results")
+            return 0
+        for found in results:
+            print(f"{found.rank}. {found.score:8.4f}  {found.citation}")
+            if found.label:
+                print(f"    !! {found.label}")
+            print(f"    {found.chunk_id}  [{found.metadata.get('type_family','?')}]")
+            print(f"    {found.text[:180].strip()}")
+            print()
         return 0
 
     if args.search and (args.compare or args.leg == "hybrid"):
