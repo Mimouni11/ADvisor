@@ -638,6 +638,52 @@ checked without it.
 **A superseded label travels in the row and in a top-level `notes` list.** The boolean is
 invisible to a model composing a reply; the sentence is not.
 
+### T-41 findings
+
+**One prompt, one source.** It had been copied into a script, a comparison tool and a test
+file, and the copies had already begun to drift. A test now scans `src`, `scripts` and
+`tests` for any file defining its own `SYSTEM_PROMPT`.
+
+**Every misbehaviour T-40 left was a sequencing failure.** Each tool description says what
+its own tool does; nothing said how the four combine. The prompt gives the sequences —
+applicability needs the clause *and* the aircraft, a compliance question needs both before
+the calculator — plus the three rules that came straight from observed behaviour: set
+`ad_number` when a question names a directive, narrow by `aircraft_type` once it is known,
+and do not repeat a search already run.
+
+**Writing the tests found a hole in the prompt.** Asking about a *superseded* directive by
+number returns nothing, because superseded is excluded by default. **254 of the 660
+directives are superseded**, so a third of the corpus was invisible to a direct question and
+the model would have reported it as not existing. The prompt now says to retry with
+`include_superseded` and name the replacement. That gap was invisible until a test tried to
+describe the correct behaviour.
+
+**The Gemini free tier cannot run this suite on a flash model.** `gemini-3.8-flash` allows
+**20 requests per day** — about four questions, since each is several model calls. The lite
+models are capped per *minute* (15) instead. So the default is now a lite model **for quota
+reasons, not quality**, recorded in the code so nobody "upgrades" it back into a daily wall.
+The live tests are paced 12s apart, and a 429 or 503 **skips** rather than fails: a suite
+that goes red for reasons unrelated to the code teaches you to ignore it.
+
+With that, 34 live tests run in four minutes without exhausting anything.
+
+**A prompt can only be tested behaviourally.** There is no offline check for whether a model
+follows an instruction. `tests/test_prompt.py` asserts a rule is *present*;
+`tests/test_agent_end_to_end.py` asserts the model *obeys* it, against the real provider.
+This is where that suite stopped being a smoke test and became a specification.
+
+**A test must check behaviour, not vocabulary.** The unknown-aircraft test originally looked
+for refusal wording — "not found", "unknown" — and failed while the behaviour was correct,
+because a model can phrase a refusal a hundred ways. It now asserts what matters: no model
+name, no serial number, no counters for an aircraft that does not exist. Inventing one is
+the failure; the phrasing is not.
+
+**Two commits were lost to the same process gap.** `252fd92` and `ebb68b9` were both
+committed locally and never pushed before the pull request merged, so `model_used` and the
+whole end-to-end suite silently vanished from main — which also left main failing three
+tests. `git log --oneline @{u}..HEAD` before merging is the check; it costs nothing and
+would have caught both.
+
 ### T-40 findings
 
 Built in steps, each one landing before the next: configuration and a swappable provider,
@@ -785,7 +831,7 @@ run in parallel with corpus collection while Phase 1 is blocked.
 | ID | Task | Size | Depends on | Status |
 |----|------|------|------------|--------|
 | T-40 | LangGraph agent: tool loop, state within and across requests, fixed step cap | L | T-30..T-35 | **done** |
-| T-41 | System prompt + tool-choice guidance; aircraft type passed from `get_aircraft` into `search_directives` | M | T-40 | todo |
+| T-41 | System prompt + tool-choice guidance; aircraft type passed from `get_aircraft` into `search_directives` | M | T-40 | **done** |
 | T-42 | Input rail (NeMo Guardrails): refuse out-of-scope before the agent runs | M | T-40 | todo |
 | T-43 | Output rail: answer cites sources; no deadline stated without a calculator result | M | T-40 | todo |
 | T-44 | Run trace: tool calls, documents cited, model calls, latency — the input to the metrics | S | T-40 | todo |
@@ -892,9 +938,9 @@ complete: all four tools, their errors and their descriptions.
 
 **Phase 4 has started.** T-40 is done — the agent answers real questions end to end,
 chaining up to four tools, against Gemini for development with the provider kept as a
-setting so Phase 6 can still gate local models. Next is T-41, the system prompt: the one
-in `scripts/ask.py` is a labelled placeholder and the agent's remaining misbehaviour is
-its fault, not the loop's. T-23b now
+setting so Phase 6 can still gate local models. T-41 is done too: one prompt, with its guidance verified against a real
+model rather than asserted. Next is T-44 (the run trace, already half-built), then the two
+rails, T-42 and T-43. T-23b now
 is re-scoped: the cross-encoder turned out to promote identifier matches rather than bury
 them, so the pin is insurance and the pool width did most of the work the injection was
 meant to do. See the T-24b findings.
