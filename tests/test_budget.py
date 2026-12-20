@@ -142,7 +142,7 @@ def test_a_local_provider_is_told_about_num_ctx():
 # --------------------------------------------------------------------------
 
 def test_the_loop_refuses_rather_than_letting_it_be_truncated():
-    from tests.test_loop import ScriptedModel, echo_tool, says
+    from test_loop import ScriptedModel, echo_tool, says
 
     from advisor.agent.loop import Agent
 
@@ -157,7 +157,7 @@ def test_the_loop_refuses_rather_than_letting_it_be_truncated():
 
 
 def test_a_generous_window_changes_nothing():
-    from tests.test_loop import ScriptedModel, echo_tool, says
+    from test_loop import ScriptedModel, echo_tool, says
 
     from advisor.agent.loop import Agent
 
@@ -171,7 +171,7 @@ def test_a_generous_window_changes_nothing():
 def test_no_window_means_no_check():
     """A window nobody stated cannot be checked against, and guessing one
     would reject requests that would have worked."""
-    from tests.test_loop import ScriptedModel, echo_tool, says
+    from test_loop import ScriptedModel, echo_tool, says
 
     from advisor.agent.loop import Agent
 
