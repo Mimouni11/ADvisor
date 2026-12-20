@@ -1,5 +1,12 @@
 """The agent: its tools as a model can call them, and the loop over them."""
 
+from advisor.agent.loop import (
+    DEFAULT_MAX_STEPS,
+    Agent,
+    AgentAnswer,
+    ToolCallRecord,
+    build_agent,
+)
 from advisor.agent.bindings import (
     COMPUTE_COMPLIANCE_DESCRIPTION,
     GET_AIRCRAFT_DESCRIPTION,
@@ -14,11 +21,16 @@ from advisor.agent.bindings import (
 
 __all__ = [
     "COMPUTE_COMPLIANCE_DESCRIPTION",
+    "DEFAULT_MAX_STEPS",
+    "Agent",
+    "AgentAnswer",
     "GET_AIRCRAFT_DESCRIPTION",
     "ComputeComplianceArgs",
     "GetAircraftArgs",
     "SearchDirectivesArgs",
     "SearchPolicyArgs",
+    "ToolCallRecord",
+    "build_agent",
     "build_tools",
     "read_tool_output",
     "tool_specs",
