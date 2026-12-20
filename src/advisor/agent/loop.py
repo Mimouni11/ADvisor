@@ -1,0 +1,320 @@
+"""The agent loop: decide which tools to call, then answer from what they said.
+
+Everything before this returns passages, records or arithmetic. This is the
+first part that decides anything — which tool to ask, in what order, and when
+it has enough.
+
+**The step cap is an answer, not a crash.** A model that keeps calling tools
+has to stop somewhere, and stopping silently leaves the caller with an empty
+reply they cannot distinguish from "nothing found". On reaching the cap the
+loop says so, in words, and reports what it did manage to gather.
+
+**A tool failure is a turn, not an end.** The tools were built to return
+``ok: false`` rather than raise precisely so the model can read the failure and
+try something else — an unknown tail number comes back naming the tails that
+exist, and the model is expected to use that.
+
+**An answer composed without any tool call is marked.** It is fluent and
+unsourced, which is the worst output this system can produce, and T-43's output
+rail needs to know. The loop records it rather than judging it.
+
+The model is whatever ``build_chat_model`` returned. Nothing here knows whether
+that is Gemini or a local Ollama process.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import dataclass, field
+from typing import Annotated, Any, Sequence, TypedDict
+
+from langchain_core.messages import (
+    AIMessage,
+    AnyMessage,
+    HumanMessage,
+    SystemMessage,
+    ToolMessage,
+)
+from langgraph.graph import END, StateGraph
+from langgraph.graph.message import add_messages
+
+from advisor.agent.bindings import read_tool_output
+from advisor.agent.budget import advice, measure
+
+DEFAULT_MAX_STEPS = 6
+
+STEP_CAP_REPLY = (
+    "I stopped after {steps} tool calls without reaching an answer. "
+    "What I gathered is below; treat it as incomplete and check it against "
+    "the directive itself."
+)
+
+
+@dataclass
+class ToolCallRecord:
+    """One tool call, as the trace will need it (T-44)."""
+
+    step: int
+    name: str
+    arguments: dict[str, Any] = field(default_factory=dict)
+    ok: bool = True
+    error: str = ""
+    seconds: float = 0.0
+    citations: list[str] = field(default_factory=list)
+
+
+@dataclass
+class AgentAnswer:
+    """What the loop produced, and how."""
+
+    text: str
+    steps: int = 0
+    tool_calls: list[ToolCallRecord] = field(default_factory=list)
+    stopped_at_cap: bool = False
+    over_budget: bool = False
+    seconds: float = 0.0
+    messages: list = field(default_factory=list)
+
+    @property
+    def used_tools(self) -> bool:
+        return bool(self.tool_calls)
+
+    @property
+    def answered_without_evidence(self) -> bool:
+        """Composed from the model alone. T-43 decides what to do about it."""
+        return not self.tool_calls and bool(self.text.strip())
+
+    @property
+    def citations(self) -> list[str]:
+        seen: list[str] = []
+        for call in self.tool_calls:
+            for citation in call.citations:
+                if citation not in seen:
+                    seen.append(citation)
+        return seen
+
+    @property
+    def failed_calls(self) -> list[ToolCallRecord]:
+        return [c for c in self.tool_calls if not c.ok]
+
+
+class AgentState(TypedDict):
+    """What survives between nodes of one run."""
+
+    messages: Annotated[Sequence[AnyMessage], add_messages]
+    steps: int
+    stopped_at_cap: bool
+    over_budget: bool
+
+
+def _citations_of(payload: dict) -> list[str]:
+    """Whatever in a tool's answer identifies a source."""
+    data = payload.get("data")
+    if isinstance(data, list):
+        return [row.get("citation") for row in data
+                if isinstance(row, dict) and row.get("citation")]
+    if isinstance(data, dict) and data.get("ad_number"):
+        return [f"AD {data['ad_number']}"]
+    return []
+
+
+class Agent:
+    """A tool loop over one chat model."""
+
+    def __init__(self, model=None, tools=None, system_prompt: str = "",
+                 max_steps: int = DEFAULT_MAX_STEPS, checkpointer=None,
+                 on_event=None, context_window: int = 0, provider: str = ""):
+        if max_steps < 1:
+            raise ValueError("max_steps must be at least 1")
+        self.tools = list(tools or [])
+        self.max_steps = max_steps
+        self.system_prompt = system_prompt
+        # 0 disables the check: a window nobody stated cannot be checked
+        # against, and guessing one would reject requests that would have
+        # worked.
+        self.context_window = context_window
+        self.provider = provider
+        # A run makes several network calls and loads two local models on its
+        # first search. Without progress, a slow step and a hung one look the
+        # same from outside.
+        self.on_event = on_event or (lambda kind, detail: None)
+        self._by_name = {t.name: t for t in self.tools}
+        # Set here as well as in ask(): a node must never meet it missing.
+        self._calls: list[ToolCallRecord] = []
+        self.model = model.bind_tools(self.tools) if (model and self.tools) else model
+        self.graph = self._build(checkpointer)
+
+    # -- graph ------------------------------------------------------------
+
+    def _build(self, checkpointer):
+        graph = StateGraph(AgentState)
+        graph.add_node("model", self._call_model)
+        graph.add_node("tools", self._call_tools)
+        graph.set_entry_point("model")
+        graph.add_conditional_edges("model", self._next,
+                                    {"tools": "tools", END: END})
+        graph.add_edge("tools", "model")
+        return graph.compile(checkpointer=checkpointer)
+
+    def _next(self, state: AgentState) -> str:
+        last = state["messages"][-1]
+        if not getattr(last, "tool_calls", None):
+            return END
+        if state["steps"] >= self.max_steps:
+            # The cap is reached *before* running more tools, so the model gets
+            # a turn to answer from what it already has.
+            return END
+        return "tools"
+
+    def _call_model(self, state: AgentState) -> dict:
+        self.on_event("model", f"thinking (step {state['steps']})")
+        messages = list(state["messages"])
+        if self.system_prompt and not isinstance(messages[0], SystemMessage):
+            messages = [SystemMessage(content=self.system_prompt), *messages]
+
+        # Checked before sending, never after. An over-long prompt is not
+        # rejected by most runtimes — it is truncated from the front, removing
+        # the system prompt and the tool schemas, after which the model stops
+        # following instructions it can no longer see and nothing reports it.
+        if self.context_window:
+            budget = measure(messages, self.tools, self.system_prompt,
+                             self.context_window)
+            if not budget.fits:
+                self.on_event("budget", f"too large: {budget.explain()}")
+                return {"messages": [AIMessage(content=advice(budget,
+                                                              self.provider))],
+                        "over_budget": True}
+
+        return {"messages": [self.model.invoke(messages)]}
+
+    def _call_tools(self, state: AgentState) -> dict:
+        last = state["messages"][-1]
+        step = state["steps"]
+        produced: list[AnyMessage] = []
+
+        for call in last.tool_calls:
+            step += 1
+            produced.append(self._run_one(call, step))
+        return {"messages": produced, "steps": step}
+
+    def _run_one(self, call: dict, step: int) -> ToolMessage:
+        name = call.get("name", "")
+        tool = self._by_name.get(name)
+        started = time.time()
+
+        self.on_event("tool", f"{name}({_short(call.get('args', {}))})")
+        if tool is None:
+            # A model can hallucinate a tool name. Telling it which exist is
+            # recoverable; raising is not.
+            payload = {
+                "tool": name, "ok": False, "error": "unknown_tool",
+                "message": f"There is no tool called {name!r}. "
+                           f"Available: {', '.join(sorted(self._by_name))}.",
+            }
+        else:
+            try:
+                payload = read_tool_output(tool.invoke(call.get("args", {}) or {}))
+            except Exception as error:                      # noqa: BLE001
+                # build_tools() already wraps every tool, so this should be
+                # unreachable. It is here because "every tool is wrapped" is an
+                # invariant nothing enforces, and one escaping exception ends
+                # the whole run.
+                payload = {
+                    "tool": name, "ok": False, "error": "tool_raised",
+                    "message": f"{name} raised {type(error).__name__}: {error}",
+                }
+
+        elapsed = time.time() - started
+        self.on_event(
+            "tool_done",
+            f"{name} {'ok' if payload.get('ok', True) else payload.get('error')}"
+            f" in {elapsed:.1f}s")
+        self._record(step, name, call.get("args", {}) or {}, payload, elapsed)
+        return ToolMessage(content=json.dumps(payload, ensure_ascii=False,
+                                              default=str),
+                           tool_call_id=call.get("id", f"{name}-{step}"),
+                           name=name or "unknown")
+
+    def _record(self, step, name, args, payload, seconds) -> None:
+        self._calls.append(ToolCallRecord(
+            step=step, name=name, arguments=args,
+            ok=bool(payload.get("ok", True)),
+            error=payload.get("error", ""),
+            seconds=seconds,
+            citations=_citations_of(payload)))
+
+    # -- running ----------------------------------------------------------
+
+    def ask(self, question: str, thread_id: str | None = None) -> AgentAnswer:
+        """Answer one question, optionally within a continuing conversation."""
+        if not (question or "").strip():
+            return AgentAnswer(text="No question was asked.")
+
+        self._calls: list[ToolCallRecord] = []
+        started = time.time()
+        config = {"configurable": {"thread_id": thread_id}} if thread_id else {}
+
+        state = self.graph.invoke(
+            {"messages": [HumanMessage(content=question)], "steps": 0,
+             "stopped_at_cap": False, "over_budget": False},
+            config={**config, "recursion_limit": self.max_steps * 2 + 10})
+
+        messages = list(state["messages"])
+        last = messages[-1]
+        stopped = bool(getattr(last, "tool_calls", None))
+
+        text = _text_of(last)
+        if stopped:
+            # The model still wanted tools when the cap was reached. Say so,
+            # rather than returning its empty final message.
+            text = STEP_CAP_REPLY.format(steps=state["steps"])
+
+        return AgentAnswer(
+            text=text,
+            steps=state["steps"],
+            over_budget=bool(state.get("over_budget")),
+            tool_calls=list(self._calls),
+            stopped_at_cap=stopped,
+            seconds=time.time() - started,
+            messages=messages,
+        )
+
+
+def _short(args: dict, limit: int = 60) -> str:
+    rendered = ", ".join(f"{k}={v!r}" for k, v in (args or {}).items())
+    return rendered if len(rendered) <= limit else rendered[:limit] + "..."
+
+
+def _text_of(message) -> str:
+    content = getattr(message, "content", "")
+    if isinstance(content, str):
+        return content
+    # Some providers return a list of content blocks.
+    if isinstance(content, list):
+        return "".join(part.get("text", "") if isinstance(part, dict) else str(part)
+                       for part in content)
+    return str(content)
+
+
+def build_agent(settings=None, system_prompt: str = "", tools=None,
+                checkpointer=None, on_event=None) -> Agent:
+    """An agent wired to the configured provider.
+
+    Imported lazily so that importing this module costs nothing: a test with a
+    stub model must not load a provider SDK.
+    """
+    from advisor.agent.bindings import build_tools  # noqa: PLC0415
+    from advisor.config import build_chat_model, load_settings  # noqa: PLC0415
+
+    settings = settings or load_settings()
+    return Agent(
+        model=build_chat_model(settings),
+        tools=tools if tools is not None else build_tools(),
+        system_prompt=system_prompt,
+        max_steps=settings.max_steps,
+        checkpointer=checkpointer,
+        on_event=on_event,
+        context_window=settings.context_window,
+        provider=settings.provider,
+    )

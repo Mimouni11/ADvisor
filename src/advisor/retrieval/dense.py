@@ -235,8 +235,18 @@ class DenseIndex:
         """
         vector = encode_queries(self.encoder, [query], show_progress=False)
 
-        wanted = k if (filters is None and include_superseded) else k * overfetch
-        wanted = min(max(wanted, k), self._index.ntotal)
+        if filters:
+            # An explicit filter can be extremely selective: an ad_number
+            # matches six chunks in 5,574, and over-fetching k*10 found only
+            # two of them. A flat index scans the whole corpus in milliseconds,
+            # so a filtered search looks at everything rather than hoping the
+            # matches happened to rank near the top.
+            wanted = self._index.ntotal
+        else:
+            # Unfiltered, only the superseded default narrows the result, and
+            # that excludes 46% of the corpus — which over-fetch covers easily.
+            wanted = k if include_superseded else k * overfetch
+            wanted = min(max(wanted, k), self._index.ntotal)
         scores, positions = self._index.search(vector, wanted)
 
         hits: list[Hit] = []

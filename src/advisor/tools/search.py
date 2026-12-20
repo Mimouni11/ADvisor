@@ -61,6 +61,31 @@ This manual is internal practice. It can be stricter than an AD but never laxer.
 """
 
 
+_SHARED: dict[str, Any] = {}
+
+
+def shared_retriever():
+    """One retriever for the process, built on first use.
+
+    Constructing a new one per call reloads e5 and the cross-encoder from disk
+    every time: measured at 12.3s then 5.3s for two searches in a single
+    question. They are the same weights, so they are loaded once.
+
+    Still lazy — an agent that never searches pays nothing — which is why this
+    import is inside the function rather than at module scope.
+    """
+    if "retriever" not in _SHARED:
+        from advisor.retrieval.retriever import Retriever  # noqa: PLC0415
+
+        _SHARED["retriever"] = Retriever()
+    return _SHARED["retriever"]
+
+
+def reset_shared_retriever() -> None:
+    """Drop the cached retriever. For tests, and after rebuilding an index."""
+    _SHARED.pop("retriever", None)
+
+
 def _run(tool: str, retriever, query: str, description: str,
          k: int, **kwargs) -> ToolResult:
     """Shared body: validate, search, shape the answer."""
@@ -74,11 +99,9 @@ def _run(tool: str, retriever, query: str, description: str,
             f"k must be a positive whole number, not {k!r}.")
     k = min(k, MAX_RESULTS)
 
-    # Imported here so that importing the tools does not load an index or a
-    # model: an agent that never searches should not pay for one.
-    from advisor.retrieval.retriever import FilterError, Retriever  # noqa: PLC0415
+    from advisor.retrieval.retriever import FilterError  # noqa: PLC0415
 
-    retriever = retriever or Retriever()
+    retriever = retriever or shared_retriever()
     try:
         results = getattr(retriever, _method(tool))(query, k=k, **kwargs)
     except FilterError as error:
@@ -129,12 +152,21 @@ def _present(result) -> dict[str, Any]:
 
 def search_directives(query: str, aircraft_type: str | None = None,
                       target: str | None = None,
+                      ad_number: str | None = None,
                       include_superseded: bool = False,
                       k: int = DEFAULT_RESULTS,
                       retriever=None) -> ToolResult:
-    """Search Airworthiness Directives. Never returns the policy manual."""
+    """Search Airworthiness Directives. Never returns the policy manual.
+
+    ``ad_number`` is the one argument a search cannot do without when the
+    question names a directive. The AD number appears only in that AD's header
+    chunk — the page-header repeats are stripped from the body — so a query of
+    the number alone retrieves the header and nothing else, however many times
+    it is asked. Naming the AD selects its sections directly.
+    """
+    filters = {"ad_number": ad_number} if ad_number else None
     return _run(DIRECTIVES, retriever, query, SEARCH_DIRECTIVES_DESCRIPTION, k,
-                aircraft_type=aircraft_type, target=target,
+                aircraft_type=aircraft_type, target=target, filters=filters,
                 include_superseded=include_superseded)
 
 
