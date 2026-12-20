@@ -27,6 +27,13 @@ def test_the_default_provider_is_gemini_for_development():
     assert load_settings(env_file=None).provider == "gemini"
 
 
+def test_the_default_gemini_model_is_a_lite_one():
+    """Quota, not quality. gemini-3.8-flash allows 20 requests per DAY on the
+    free tier — about four questions, since each is several model calls. The
+    lite models are capped per minute instead, which pacing can live with."""
+    assert "lite" in load_settings(env_file=None, provider="gemini").model
+
+
 def test_each_provider_has_a_default_model():
     for provider, model in DEFAULT_MODELS.items():
         assert load_settings(env_file=None, provider=provider).model == model
