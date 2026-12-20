@@ -153,7 +153,7 @@ they occur in the corpus rather than being manufactured:
 | T-22 | Dense leg: encode chunks with `intfloat/e5-base-v2` (mind its `query:` / `passage:` prefixes), build the FAISS index, persist it with the chunk metadata alongside | M | T-21 | **done** |
 | T-22b | Index build is reproducible and incremental: re-running on new ADs does not rebuild everything; index version + corpus hash recorded. **Caveat from T-21:** supersedure is corpus-level, so a newly added AD can change an *existing* AD's `superseded_by` — an incremental build must re-stamp the ADs the newcomer supersedes, not only index the newcomer. A full rebuild of 660 docs is cheap, so full is the default until it isn't | S | T-22 | todo |
 | T-23 | Lexical leg, built from scratch: BM25 over the same chunks, persisted beside FAISS | M | T-22 | **done** |
-| T-23b | Exact-ID handling: detect an AD/SB/revision pattern (`2024-0123`, `ATR72-32-1089`, `R1`/`R2`) in the query, then **inject** the chunks containing it into the candidate pool and **pin** the canonical ones after reranking. Not a score boost — see the T-23b design note below. Applied in two places, before the merge cut and after the cross-encoder, so it cannot be ranked out or reranked away | M | T-23, T-24b | todo |
+| T-23b | Exact-ID handling: detect an AD/SB/revision pattern (`2024-0123`, `ATR72-32-1089`, `R1`/`R2`) in the query, then **inject** the chunks containing it into the candidate pool and **pin** the canonical ones after reranking. Not a score boost — see the T-23b design note below. Applied in two places, before the merge cut and after the cross-encoder, so it cannot be ranked out or reranked away. **Half done in T-40:** `search_directives` takes an `ad_number` filter and a filtered search scans the whole index, because a query that is an AD number retrieved only that AD's header and the agent looped. The pin after reranking is still open, and still only insurance | M | T-23, T-24b | part |
 | T-24 | Merge the two candidate lists (decide and document the strategy: RRF or weighted score). **Evidence from T-22 points to RRF:** e5 cosine scores cluster in a narrow high band — 0.79 to 0.86 across hits ranging from a near-exact match to a loosely related one — so absolute thresholds are meaningless and weighted combination with unbounded BM25 scores would need arbitrary rescaling. RRF uses ranks and sidesteps both | M | T-23 | **done** |
 | T-24b | Cross-encoder rerank with `cross-encoder/ms-marco-MiniLM-L-6-v2` over the merged candidates; pool in / n out configurable | M | T-24 | **done** |
 | T-25 | Filters: aircraft type, target, status — superseded excluded by default and labelled when returned | S | T-21 | **done** |
@@ -638,6 +638,83 @@ checked without it.
 **A superseded label travels in the row and in a top-level `notes` list.** The boolean is
 invisible to a model composing a reply; the sentence is not.
 
+### T-40 findings
+
+Built in steps, each one landing before the next: configuration and a swappable provider,
+the tool bindings, the loop, then the context budget. Nothing talked to a real model until
+step three, and the two worst bugs were invisible until it did.
+
+**The provider is a setting, and that paid for itself immediately.** Development moved to
+Gemini because a 7B on a 4 GB card is too slow to iterate against. Within one session
+`gemini-2.0-flash` was retired mid-use (404, "no longer available"), its suggested
+replacement returned 503 under load, and a whole model comparison collapsed into 504s while
+the network was provably fine. Model names and model availability are both weather, not
+facts: `ADVISOR_LLM_MODEL` is the setting, the code's default is a stale hint, and
+`scripts/check_model.py --list` asks the API rather than guessing.
+
+A fallback model was added for that reason — tried only on 503, 504, 429 and timeouts,
+never on a 404 or a rejected key, which would fail identically on the second model and hide
+the real problem. It is deliberately from a different generation: two models of one family
+likely share capacity.
+
+**Searching by AD number returned only that AD's header.** The number survives nowhere else
+— T-22's `RE_AD_STAMP` keeps the first stamp and strips the page-header repeats — so
+"what does AD 2011-0229 require?" could not reach its own Required Actions. Two agent runs
+exhausted the step cap re-searching for text no query could retrieve. `search_directives`
+now takes an `ad_number` filter.
+
+That exposed a second thing: a filtered search over-fetched `k*10` and filtered afterwards,
+which found **two of six** matching chunks for an `ad_number`. Six in 5,574 is as selective
+as a filter gets. A flat index scans the whole corpus in milliseconds, so a filtered search
+now looks at everything instead of hoping the matches ranked near the top.
+
+**The retriever was rebuilt on every tool call**, reloading e5 and the cross-encoder from
+disk each time: 12.3s then 5.3s inside a single question. One per process now.
+
+**Ollama's default context window cannot run this agent.** Measured against the real
+schemas: four tool schemas, a system prompt and five retrieved passages need ~2,156 tokens
+against a usable 1,474 of a 2,048 window. An over-long prompt is not rejected by most
+runtimes, it is truncated **from the front** — removing the system prompt and the tool
+schemas, after which the model ignores instructions it can no longer see and nothing
+reports it. The loop refuses instead, and sends nothing.
+
+**Three failures are turns, not ends.** A tool returning `ok: false`, a tool that raises,
+and a hallucinated tool name all come back as values the model can act on — the last one
+carrying the list of tools that do exist. `build_tools()` wraps every tool, but the loop
+catches an escaping exception anyway: that invariant is enforced by nothing and one
+exception ends the whole run.
+
+A fourth was missed at first: **Pydantic rejects a wrongly-typed argument at the tool
+boundary, before the wrapper runs.** `tail_number: None` still killed the loop. Handled by
+the `StructuredTool` itself now.
+
+**`compute_compliance` reads the aircraft's counters itself.** The obvious binding would
+take hours, cycles, as-of date and two utilisation rates as arguments, copied by the model
+from an earlier `get_aircraft` result — five numbers that the due date is computed from,
+where one transcribed digit gives a confident wrong deadline nothing downstream can catch.
+A test asserts those fields are absent from the schema.
+
+**A trace that truncates silently fabricates bugs.** `citations[:4]` hid the fifth source
+and made a correctly grounded answer look invented; `args[:90]` cut `cycles_interval=24000`
+to `=24` and made a correct call look like nonsense. Both were nearly reported as model
+errors. A trace may abbreviate, but never without saying so — one for T-44.
+
+**Offline tests could not have caught either real bug.** Every loop test drives a scripted
+model, which is right for testing the loop's decisions and useless for testing whether the
+wiring holds. Both bugs were in the wiring. There is now an end-to-end suite against the
+real model and the real index, marked slow, including a regression test that asking about a
+named AD does not loop.
+
+**It works.** "Is TS-IMH overdue on AD 2011-0229?" chains `get_aircraft`,
+`search_directives` twice and `compute_compliance`, and answers yes — 24,960 cycles against
+a 24,000 FC limit, the numbers taken from the calculator. "Does AD 2020-0227R1 apply to
+TS-IMD?" catches that MSN 1589 is explicitly excepted though it falls inside the 1165-1627
+range.
+
+**Still on the placeholder prompt.** `scripts/ask.py` carries a stand-in system prompt and
+the symptom is already visible: a model calling `search_policy` twice for a question the
+first call answered. T-41 is that task.
+
 ### T-33 findings
 
 **The policy does not cover every AD in the corpus.** §3.4 defines the internal due point
@@ -707,7 +784,7 @@ run in parallel with corpus collection while Phase 1 is blocked.
 
 | ID | Task | Size | Depends on | Status |
 |----|------|------|------------|--------|
-| T-40 | LangGraph agent: tool loop, state within and across requests, fixed step cap | L | T-30..T-35 | todo |
+| T-40 | LangGraph agent: tool loop, state within and across requests, fixed step cap | L | T-30..T-35 | **done** |
 | T-41 | System prompt + tool-choice guidance; aircraft type passed from `get_aircraft` into `search_directives` | M | T-40 | todo |
 | T-42 | Input rail (NeMo Guardrails): refuse out-of-scope before the agent runs | M | T-40 | todo |
 | T-43 | Output rail: answer cites sources; no deadline stated without a calculator result | M | T-40 | todo |
@@ -809,8 +886,15 @@ text in the same order and loading refuses them if they drift.
 The hybrid is already earning its place: dense cannot find SB `A320-57-1193` — it returns
 five other Airbus SB references instead — and BM25 ranks it first. That case is a test.
 
-Phase 2 is now complete except T-22b (incremental rebuild) and T-26 (the benchmark, which
-waits on T-54's test set). Next is Phase 3, the agent's tools. T-23b now
+Phase 2 is complete except T-22b (incremental rebuild, partly built by
+`--refresh-metadata`) and T-26 (the benchmark, which waits on T-54's test set). Phase 3 is
+complete: all four tools, their errors and their descriptions.
+
+**Phase 4 has started.** T-40 is done — the agent answers real questions end to end,
+chaining up to four tools, against Gemini for development with the provider kept as a
+setting so Phase 6 can still gate local models. Next is T-41, the system prompt: the one
+in `scripts/ask.py` is a labelled placeholder and the agent's remaining misbehaviour is
+its fault, not the loop's. T-23b now
 is re-scoped: the cross-encoder turned out to promote identifier matches rather than bury
 them, so the pin is insurance and the pool width did most of the work the injection was
 meant to do. See the T-24b findings.
