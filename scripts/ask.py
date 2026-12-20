@@ -48,9 +48,17 @@ def show(answer, quiet: bool = False) -> None:
               f"{answer.seconds:.1f}s ---")
         for call in answer.tool_calls:
             flag = "" if call.ok else f"  FAILED: {call.error}"
+            # Never truncate an argument here. args[:90] once cut
+            # cycles_interval=24000 down to "=24", which read as the model
+            # passing a nonsense interval — a trace that silently shortens a
+            # value manufactures evidence of a bug that does not exist.
             args = ", ".join(f"{k}={v!r}" for k, v in call.arguments.items())
-            print(f"  {call.step}. {call.name}({args[:90]}){flag}")
-            for citation in call.citations[:4]:
+            print(f"  {call.step}. {call.name}({args}){flag}")
+            # Every citation, never a truncated list. Hiding the fifth
+            # source made a correctly grounded answer look invented: the
+            # reply quoted a table from MPM-AD §3.2 while the trace showed
+            # only four other clauses.
+            for citation in call.citations:
                 print(f"       -> {citation}")
         if answer.stopped_at_cap:
             print("  !! stopped at the step cap")
