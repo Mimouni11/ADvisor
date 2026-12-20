@@ -140,3 +140,125 @@ def test_env_example_carries_no_actual_key():
     for line in Path(".env.example").read_text(encoding="utf-8").splitlines():
         if line.startswith("GOOGLE_API_KEY"):
             assert line.strip() == "GOOGLE_API_KEY="
+
+
+# --------------------------------------------------------------------------
+# The fallback model
+# --------------------------------------------------------------------------
+
+def test_a_fallback_is_configured_by_default():
+    """Free-tier capacity is shared: a whole comparison run collapsed into
+    503s and 504s while the network was fine."""
+    settings = load_settings(env_file=None)
+    assert settings.fallback_model
+    assert settings.fallback_model != settings.model
+
+
+def test_the_fallback_is_a_different_generation():
+    """Two models of one family likely share capacity, so a sibling buys
+    nothing when that family is what is overloaded."""
+    settings = load_settings(env_file=None, provider="gemini")
+    assert settings.model.split("-")[1] != settings.fallback_model.split("-")[1]
+
+
+def test_the_fallback_comes_from_the_environment(monkeypatch):
+    monkeypatch.setenv("ADVISOR_LLM_FALLBACK_MODEL", "gemini-3.6-flash")
+    assert load_settings(env_file=None).fallback_model == "gemini-3.6-flash"
+
+
+def test_a_fallback_equal_to_the_primary_is_dropped():
+    settings = load_settings(env_file=None, model="same", fallback_model="same")
+    assert settings.fallback_model == ""
+
+
+def test_a_fallback_can_be_turned_off():
+    assert load_settings(env_file=None, fallback_model="").fallback_model == ""
+
+
+class Refuses:
+    """A model that always fails with the given error."""
+
+    def __init__(self, error):
+        self.error = error
+        self.bound = None
+
+    def bind_tools(self, tools, **kwargs):
+        self.bound = tools
+        return self
+
+    def invoke(self, *args, **kwargs):
+        raise self.error
+
+
+class Answers:
+    def __init__(self, reply="ok"):
+        self.reply = reply
+        self.bound = None
+        self.calls = 0
+
+    def bind_tools(self, tools, **kwargs):
+        self.bound = tools
+        return self
+
+    def invoke(self, *args, **kwargs):
+        self.calls += 1
+        return self.reply
+
+
+def _wrapped(primary, fallback):
+    from advisor.config.models import WithFallback
+
+    return WithFallback(primary, lambda: fallback, "first", "second")
+
+
+def test_an_overloaded_model_falls_through_to_the_second():
+    second = Answers("from the fallback")
+    model = _wrapped(Refuses(RuntimeError("503 UNAVAILABLE")), second)
+
+    assert model.invoke("hello") == "from the fallback"
+    assert model.used_fallback is True
+    assert second.calls == 1
+
+
+@pytest.mark.parametrize("message", [
+    "503 UNAVAILABLE", "504 DEADLINE_EXCEEDED", "429 RESOURCE_EXHAUSTED",
+    "model is overloaded"])
+def test_every_unavailable_error_falls_through(message):
+    model = _wrapped(Refuses(RuntimeError(message)), Answers("second"))
+    assert model.invoke("hi") == "second"
+
+
+def test_a_wrong_request_is_not_retried_on_another_model():
+    """A 404 or a rejected key fails identically on the fallback. Retrying
+    hides the real problem behind a second, identical failure."""
+    second = Answers("second")
+    model = _wrapped(Refuses(RuntimeError("404 NOT_FOUND")), second)
+
+    with pytest.raises(RuntimeError, match="404"):
+        model.invoke("hi")
+    assert second.calls == 0
+    assert model.used_fallback is False
+
+
+def test_the_fallback_is_never_built_when_it_is_not_needed():
+    """A run that never fails must not construct a second client."""
+    built = []
+
+    from advisor.config.models import WithFallback
+
+    model = WithFallback(Answers("fine"),
+                         lambda: built.append(1) or Answers("other"),
+                         "first", "second")
+    assert model.invoke("hi") == "fine"
+    assert built == []
+
+
+def test_tools_are_bound_to_whichever_model_answers():
+    """The fallback is built after bind_tools has already been called, so it
+    has to be given the same tools or it answers without any."""
+    second = Answers("second")
+    model = _wrapped(Refuses(RuntimeError("503")), second)
+    model.bind_tools(["tool-a", "tool-b"])
+
+    model.invoke("hi")
+    assert second.bound == ["tool-a", "tool-b"]

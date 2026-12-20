@@ -19,8 +19,10 @@ from advisor.tools.results import ToolResult, jsonable
 from advisor.tools.search import (
     SEARCH_DIRECTIVES_DESCRIPTION,
     SEARCH_POLICY_DESCRIPTION,
+    reset_shared_retriever,
     search_directives,
     search_policy,
+    shared_retriever,
 )
 
 __all__ = [
@@ -38,6 +40,8 @@ __all__ = [
     "jsonable",
     "list_tail_numbers",
     "load_fleet",
+    "reset_shared_retriever",
     "search_directives",
     "search_policy",
+    "shared_retriever",
 ]

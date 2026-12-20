@@ -25,9 +25,24 @@ CONTEXT_WINDOWS: dict[str, int] = {
 }
 
 DEFAULT_PROVIDER = "gemini"
+# Model names are retired without warning: gemini-2.0-flash returned 404 with
+# "no longer available, use gemini-3.8-flash". Treat this as a stale hint, not
+# a fact — ADVISOR_LLM_MODEL is the real setting.
 DEFAULT_MODELS = {
-    "gemini": "gemini-2.0-flash",
+    "gemini": "gemini-3.8-flash",
     "ollama": "qwen2.5:7b",
+}
+
+# A second model to try when the first refuses. Free-tier capacity is shared
+# and a popular model returns 503 or 504 under load — measured here as a whole
+# comparison run collapsing into errors while the network was fine.
+#
+# The fallback is deliberately from a different generation: two models of the
+# same family are likely to share capacity, so naming a sibling would buy
+# nothing when that family is the thing under load.
+DEFAULT_FALLBACK = {
+    "gemini": "gemini-3.1-flash-lite",
+    "ollama": "qwen2.5:3b",
 }
 
 # Ollama's own default is 2048, which cannot hold four tool schemas, a system
@@ -51,6 +66,8 @@ class Settings:
     ollama_num_ctx: int = DEFAULT_OLLAMA_NUM_CTX
     ollama_base_url: str = "http://127.0.0.1:11434"
     context_window: int = 0
+    request_timeout: float = 90.0
+    fallback_model: str = ""
     extras: dict = field(default_factory=dict)
 
     @property
@@ -82,9 +99,17 @@ def load_settings(env_file: str | None = ".env", **overrides) -> Settings:
     model = (overrides.get("model") or _env("ADVISOR_LLM_MODEL")
              or DEFAULT_MODELS[provider])
 
+    fallback = overrides.get("fallback_model")
+    if fallback is None:
+        fallback = _env("ADVISOR_LLM_FALLBACK_MODEL") or DEFAULT_FALLBACK.get(
+            provider, "")
+    if fallback == model:
+        fallback = ""           # no point failing over to the same model
+
     return Settings(
         provider=provider,
         model=model,
+        fallback_model=fallback,
         temperature=float(overrides.get("temperature",
                                         _env("ADVISOR_TEMPERATURE", "0") or 0)),
         max_steps=int(overrides.get("max_steps",
@@ -95,6 +120,8 @@ def load_settings(env_file: str | None = ".env", **overrides) -> Settings:
             "ollama_num_ctx",
             _env("OLLAMA_NUM_CTX", str(DEFAULT_OLLAMA_NUM_CTX))
             or DEFAULT_OLLAMA_NUM_CTX)),
+        request_timeout=float(overrides.get(
+            "request_timeout", _env("ADVISOR_REQUEST_TIMEOUT", "90") or 90)),
         ollama_base_url=overrides.get(
             "ollama_base_url",
             _env("OLLAMA_BASE_URL", "http://127.0.0.1:11434")),
