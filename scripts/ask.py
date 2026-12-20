@@ -45,6 +45,12 @@ def show(answer, quiet: bool = False) -> None:
             # only four other clauses.
             for citation in call.citations:
                 print(f"       -> {citation}")
+        if answer.used_fallback:
+            print(f"  !! the configured model was refused; "
+                  f"{answer.model_used} answered instead")
+        if answer.over_budget:
+            print("  !! the request did not fit the context window; "
+                  "nothing was sent to the model")
         if answer.stopped_at_cap:
             print("  !! stopped at the step cap")
         if answer.answered_without_evidence:
