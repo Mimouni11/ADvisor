@@ -145,7 +145,16 @@ def test_it_says_to_narrow_by_aircraft_type():
 
 def test_it_forbids_repeating_a_search():
     """search_policy was called twice for a question the first call answered."""
-    assert "Do not repeat a search you have already run" in flat(TOOLS)
+    assert "Do not otherwise repeat a search you have already run" in flat(TOOLS)
+
+
+def test_it_says_to_retry_a_named_directive_with_superseded_included():
+    """A superseded directive returns nothing by default, and 254 of the 660
+    in the corpus are superseded. Without this the model reports a third of
+    the corpus as not existing, when the true answer names its replacement."""
+    tools = flat(TOOLS)
+    assert "run it again with `include_superseded` set" in tools
+    assert "do not report it as not existing" in tools
 
 
 # --------------------------------------------------------------------------

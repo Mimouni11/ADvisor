@@ -60,8 +60,13 @@ Once you know an aircraft's type family, pass `aircraft_type` to
 search_directives. Searching both families returns directives that cannot
 apply to it.
 
-Do not repeat a search you have already run. If a search did not return what
-you need, change the query or the filters, or say what is missing.
+If a search for a directive you were asked about by number returns nothing,
+run it again with `include_superseded` set. Superseded directives are hidden by
+default and that is the commonest reason a named directive is not found. Say
+that it is superseded and what replaced it; do not report it as not existing.
+
+Do not otherwise repeat a search you have already run. If a search did not
+return what you need, change the query or the filters, or say what is missing.
 """
 
 RULES = """\
