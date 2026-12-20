@@ -16,20 +16,10 @@ from pathlib import Path
 
 import pytest
 
+from advisor.agent.prompt import SYSTEM_PROMPT
 from advisor.retrieval.dense import CHUNKS_FILE, DEFAULT_INDEX_DIR
 
 slow = pytest.mark.slow
-
-SYSTEM_PROMPT = """\
-You help maintenance engineers with EASA Airworthiness Directives for the
-ATR 72 and A320 families.
-
-Answer only from what the tools return. If the tools do not support an answer,
-say so. Never state a compliance date that did not come from compute_compliance,
-and never decide that a directive applies to an aircraft without checking its
-serial number and embodied modifications with get_aircraft.
-"""
-
 
 def _ready() -> bool:
     has_key = bool(os.environ.get("GOOGLE_API_KEY")
