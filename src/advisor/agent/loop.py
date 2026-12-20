@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from typing import Annotated, Any, Sequence, TypedDict
 
 from langchain_core.messages import (
+    AIMessage,
     AnyMessage,
     HumanMessage,
     SystemMessage,
@@ -39,6 +40,7 @@ from langgraph.graph import END, StateGraph
 from langgraph.graph.message import add_messages
 
 from advisor.agent.bindings import read_tool_output
+from advisor.agent.budget import advice, measure
 
 DEFAULT_MAX_STEPS = 6
 
@@ -70,6 +72,7 @@ class AgentAnswer:
     steps: int = 0
     tool_calls: list[ToolCallRecord] = field(default_factory=list)
     stopped_at_cap: bool = False
+    over_budget: bool = False
     seconds: float = 0.0
     messages: list = field(default_factory=list)
 
@@ -102,6 +105,7 @@ class AgentState(TypedDict):
     messages: Annotated[Sequence[AnyMessage], add_messages]
     steps: int
     stopped_at_cap: bool
+    over_budget: bool
 
 
 def _citations_of(payload: dict) -> list[str]:
@@ -120,12 +124,17 @@ class Agent:
 
     def __init__(self, model=None, tools=None, system_prompt: str = "",
                  max_steps: int = DEFAULT_MAX_STEPS, checkpointer=None,
-                 on_event=None):
+                 on_event=None, context_window: int = 0, provider: str = ""):
         if max_steps < 1:
             raise ValueError("max_steps must be at least 1")
         self.tools = list(tools or [])
         self.max_steps = max_steps
         self.system_prompt = system_prompt
+        # 0 disables the check: a window nobody stated cannot be checked
+        # against, and guessing one would reject requests that would have
+        # worked.
+        self.context_window = context_window
+        self.provider = provider
         # A run makes several network calls and loads two local models on its
         # first search. Without progress, a slow step and a hung one look the
         # same from outside.
@@ -163,6 +172,20 @@ class Agent:
         messages = list(state["messages"])
         if self.system_prompt and not isinstance(messages[0], SystemMessage):
             messages = [SystemMessage(content=self.system_prompt), *messages]
+
+        # Checked before sending, never after. An over-long prompt is not
+        # rejected by most runtimes — it is truncated from the front, removing
+        # the system prompt and the tool schemas, after which the model stops
+        # following instructions it can no longer see and nothing reports it.
+        if self.context_window:
+            budget = measure(messages, self.tools, self.system_prompt,
+                             self.context_window)
+            if not budget.fits:
+                self.on_event("budget", f"too large: {budget.explain()}")
+                return {"messages": [AIMessage(content=advice(budget,
+                                                              self.provider))],
+                        "over_budget": True}
+
         return {"messages": [self.model.invoke(messages)]}
 
     def _call_tools(self, state: AgentState) -> dict:
@@ -234,7 +257,7 @@ class Agent:
 
         state = self.graph.invoke(
             {"messages": [HumanMessage(content=question)], "steps": 0,
-             "stopped_at_cap": False},
+             "stopped_at_cap": False, "over_budget": False},
             config={**config, "recursion_limit": self.max_steps * 2 + 10})
 
         messages = list(state["messages"])
@@ -250,6 +273,7 @@ class Agent:
         return AgentAnswer(
             text=text,
             steps=state["steps"],
+            over_budget=bool(state.get("over_budget")),
             tool_calls=list(self._calls),
             stopped_at_cap=stopped,
             seconds=time.time() - started,
@@ -291,4 +315,6 @@ def build_agent(settings=None, system_prompt: str = "", tools=None,
         max_steps=settings.max_steps,
         checkpointer=checkpointer,
         on_event=on_event,
+        context_window=settings.context_window,
+        provider=settings.provider,
     )
