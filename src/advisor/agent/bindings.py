@@ -91,6 +91,12 @@ class SearchDirectivesArgs(BaseModel):
         default=None, description="Narrow to one type family.")
     target: Literal["aircraft", "engine", "propeller", "appliance"] | None = Field(
         default=None, description="Narrow to what the directive is about.")
+    ad_number: str | None = Field(
+        default=None,
+        description="Restrict the search to one directive, e.g. 2011-0229 or "
+                    "2020-0227R1. Set this whenever the question names an AD: "
+                    "searching for the number as free text returns only that "
+                    "AD's header, never its applicability or required actions.")
     include_superseded: bool = Field(
         default=False,
         description="Include directives that have been replaced. They impose "

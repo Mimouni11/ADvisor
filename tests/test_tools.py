@@ -303,3 +303,54 @@ def test_superseded_directives_arrive_labelled_from_the_real_index():
         pytest.skip("no superseded chunk in this result set")
     assert all(row["label"] for row in labelled)
     assert result.notes
+
+
+# --------------------------------------------------------------------------
+# Asking for one directive by number
+# --------------------------------------------------------------------------
+
+def test_ad_number_becomes_a_filter():
+    retriever = FakeRetriever([FakeResult("2011-0229::applicability")])
+    search_directives("required actions", ad_number="2011-0229",
+                      retriever=retriever)
+    _, _, _, kwargs = retriever.calls[0]
+    assert kwargs["filters"] == {"ad_number": "2011-0229"}
+
+
+def test_no_ad_number_sends_no_filter():
+    retriever = FakeRetriever([FakeResult("x::y")])
+    search_directives("rudder", retriever=retriever)
+    assert retriever.calls[0][3]["filters"] is None
+
+
+@slow
+def test_naming_an_ad_returns_its_sections_not_just_its_header():
+    """The AD number survives only in that AD's header — the page-header
+    repeats are stripped from the body — so a query of the number alone
+    retrieves the header and nothing else. Two agent runs hit the step cap
+    re-searching for applicability text that no query could reach.
+
+    Selecting by ad_number is what makes "what does AD X require?" answerable.
+    """
+    if not _index_exists():
+        pytest.skip("no built index — run scripts/build_index.py")
+
+    result = search_directives("required actions", ad_number="2011-0229",
+                               k=10, include_superseded=True)
+    sections = {row["section"] for row in result.data}
+    assert "Applicability" in sections
+    assert any(s.startswith("Required Action") for s in sections)
+    assert {row["ad_number"] for row in result.data} == {"2011-0229"}
+
+
+@slow
+def test_a_selective_filter_is_not_lost_to_over_fetching():
+    """A flat index cannot filter during the scan, so a filtered search used
+    to over-fetch k*10 and filter afterwards. An ad_number matches six chunks
+    in 5,574 and that found only two of them."""
+    if not _index_exists():
+        pytest.skip("no built index — run scripts/build_index.py")
+
+    result = search_directives("anything at all", ad_number="2011-0229",
+                               k=10, include_superseded=True)
+    assert len(result.data) == 6

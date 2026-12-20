@@ -152,12 +152,21 @@ def _present(result) -> dict[str, Any]:
 
 def search_directives(query: str, aircraft_type: str | None = None,
                       target: str | None = None,
+                      ad_number: str | None = None,
                       include_superseded: bool = False,
                       k: int = DEFAULT_RESULTS,
                       retriever=None) -> ToolResult:
-    """Search Airworthiness Directives. Never returns the policy manual."""
+    """Search Airworthiness Directives. Never returns the policy manual.
+
+    ``ad_number`` is the one argument a search cannot do without when the
+    question names a directive. The AD number appears only in that AD's header
+    chunk — the page-header repeats are stripped from the body — so a query of
+    the number alone retrieves the header and nothing else, however many times
+    it is asked. Naming the AD selects its sections directly.
+    """
+    filters = {"ad_number": ad_number} if ad_number else None
     return _run(DIRECTIVES, retriever, query, SEARCH_DIRECTIVES_DESCRIPTION, k,
-                aircraft_type=aircraft_type, target=target,
+                aircraft_type=aircraft_type, target=target, filters=filters,
                 include_superseded=include_superseded)
 
 
