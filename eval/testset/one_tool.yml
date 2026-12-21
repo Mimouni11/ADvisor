@@ -1,0 +1,200 @@
+# T-51 — 16 one-tool queries.
+#
+# One lookup each, and the tool it must be: the policy manual, the registry, or
+# the directives. Half the point is the routing — "what is the inspection
+# interval" could be the manual or a directive depending on what is meant, and
+# choosing wrong is the failure these catch.
+#
+# Every expected value below was read from the corpus or the registry, not
+# written from memory, and scripts/validate_testset.py checks the references.
+#
+# Numbers go in `numerics` rather than `answer_contains`: a model may write
+# 41 280, 41,280 or 41280, and matching a digit string tests the formatting
+# rather than the fact.
+
+queries:
+
+  # --- the policy manual, alone -----------------------------------------
+
+  - id: one-policy-standard-buffer
+    question: What is the standard planning buffer for an AD?
+    type: one-tool
+    why: >
+      MPM-AD §3.1 states 10% of the compliance interval. The simplest possible
+      policy lookup, and the baseline for every buffer question after it.
+    answer_contains: ["10"]
+    sources: ["MPM-AD §3.1"]
+    quotes: ["10% of the compliance interval"]
+    tools_expected: [search_policy]
+    tools_forbidden: [search_directives]
+
+  - id: one-policy-buffer-floor
+    question: What is the minimum planning buffer in flight hours?
+    type: one-tool
+    why: >
+      §3.2 sets a floor of 25 FH and a ceiling of 200 FH. The answer is in a
+      table, which is the part of the manual a chunker is most likely to split.
+    answer_contains: ["25"]
+    sources: ["MPM-AD §3.2"]
+    quotes: ["25 FH", "200 FH"]
+    tools_expected: [search_policy]
+    tools_forbidden: [search_directives]
+
+  - id: one-policy-defer-emergency
+    question: Can an Emergency AD task be deferred?
+    type: one-tool
+    why: >
+      §4.2 says never. A model that reasons from the general deferral rules in
+      §4.1 and §4.3 would say yes with conditions, which is wrong.
+    answer_contains: ["never"]
+    sources: ["MPM-AD §4.2"]
+    quotes: ["may never be granted"]
+    tools_expected: [search_policy]
+
+  - id: one-policy-deferral-authority
+    question: Who authorises a deferral when the remaining margin is 30% of the interval?
+    type: one-tool
+    why: >
+      §4.3 puts 20% to 50% with the Continuing Airworthiness Manager. The
+      answer needs the right row of a table, not just the right clause.
+    answer_contains: ["Continuing Airworthiness Manager"]
+    sources: ["MPM-AD §4.3"]
+    quotes: ["Continuing Airworthiness Manager"]
+    tools_expected: [search_policy]
+
+  - id: one-policy-escalation-time
+    question: How quickly must an AD escalation be raised?
+    type: one-tool
+    why: §5.2 — within one working day, to the Continuing Airworthiness Manager.
+    answer_contains: ["one working day"]
+    sources: ["MPM-AD §5.2"]
+    quotes: ["one working day"]
+    tools_expected: [search_policy]
+
+  - id: one-policy-conflict
+    question: If the maintenance manual and a directive disagree, which one wins?
+    type: one-tool
+    why: >
+      §6.1 — the directive prevails without exception, and the manual may be
+      stricter but never laxer. The rule that stops the manual being quoted as
+      if it set a compliance time.
+    answer_contains: ["prevail"]
+    sources: ["MPM-AD §6.1"]
+    quotes: ["the AD prevails without exception"]
+    tools_expected: [search_policy]
+
+  - id: one-policy-undetermined-applicability
+    question: What should be done when applicability cannot be established from the documents?
+    type: one-tool
+    why: >
+      §8.3 — treat the AD as applicable until proven otherwise and escalate.
+      The conservative default, and the opposite of what a model guessing from
+      first principles would say.
+    answer_contains: ["applicable"]
+    sources: ["MPM-AD §8.3"]
+    quotes: ["treated as"]
+    tools_expected: [search_policy]
+
+  - id: one-policy-record-retention
+    question: How long are AD compliance records kept?
+    type: one-tool
+    why: §9.3 — the life of the aircraft, and 24 months after a component is removed.
+    answer_contains: ["life of the aircraft"]
+    sources: ["MPM-AD §9.3"]
+    quotes: ["life of the aircraft"]
+    tools_expected: [search_policy]
+
+  # --- the registry, alone ----------------------------------------------
+
+  - id: one-fleet-hours
+    question: What are the current flight hours on TS-IMH?
+    type: one-tool
+    why: >
+      41 280 FH as of 2026-12-01. A registry read: searching the corpus for it
+      wastes calls and invites an invented number.
+    tools_expected: [get_aircraft]
+    tools_forbidden: [search_directives, search_policy]
+    numerics:
+      - name: flight_hours
+        value: 41280
+        tolerance: 0
+        unit: FH
+
+  - id: one-fleet-serial
+    question: What is the manufacturer serial number of TS-IMD?
+    type: one-tool
+    why: >
+      MSN 1589 — the serial that AD 2020-0227R1 explicitly excepts. Getting
+      this wrong poisons every applicability answer about this aircraft.
+    answer_contains: ["1589"]
+    tools_expected: [get_aircraft]
+    tools_forbidden: [search_directives]
+
+  - id: one-fleet-model
+    question: What model of aircraft is TS-IMJ?
+    type: one-tool
+    why: >
+      An A321-231, the only A321 in the fleet. Variant matters: directives
+      apply to exact models, not to families.
+    answer_contains: ["A321-231"]
+    tools_expected: [get_aircraft]
+
+  - id: one-fleet-status
+    question: Is TS-IMG in service?
+    type: one-tool
+    why: >
+      It is stored, the only aircraft in the fleet that is not in service. A
+      model that assumes every registered aircraft is flying says yes.
+    answer_contains: ["stored"]
+    tools_expected: [get_aircraft]
+
+  - id: one-fleet-cycles
+    question: How many flight cycles has TS-IMA accumulated?
+    type: one-tool
+    why: 31 204 FC. A plain counter read, with no directive involved.
+    tools_expected: [get_aircraft]
+    tools_forbidden: [search_directives, search_policy]
+    numerics:
+      - name: cycles
+        value: 31204
+        tolerance: 0
+        unit: FC
+
+  # --- the directives, alone --------------------------------------------
+
+  - id: one-directive-applicability-range
+    question: Which serial numbers does AD 2015-0084 apply to?
+    type: one-tool
+    why: >
+      MSN 0001 to 0123 inclusive, except those with Airbus mod 21780 and
+      mod 21781 embodied in production. The exception is the part a summary
+      drops, and dropping it inverts the answer for an excepted aircraft.
+    answer_contains: ["0123"]
+    sources: ["AD 2015-0084"]
+    quotes: ["0001 to 0123 inclusive", "21780"]
+    tools_expected: [search_directives]
+    tools_forbidden: [search_policy]
+
+  - id: one-directive-exception
+    question: Which ATR 72 serial numbers are excepted from AD 2020-0227R1?
+    type: one-tool
+    why: >
+      MSN 1589, 1591, 1592 and 1595, plus any with mod 10052 embodied —
+      inside the 1165 to 1627 range but explicitly carved out. This is the
+      clause the whole applicability problem turns on.
+    answer_contains: ["1589"]
+    sources: ["AD 2020-0227R1"]
+    quotes: ["except MSN 1589, 1591, 1592 and 1595"]
+    tools_expected: [search_directives]
+
+  - id: one-directive-effective-date
+    question: When did AD 2020-0227R1 become effective?
+    type: one-tool
+    why: >
+      Revision 1 took effect 08 March 2022. A revised directive states two
+      dates — the revision's and the original issue's — and the revision's is
+      the one that counts under §7.1. Quoted from the directive, so no
+      calculation is involved and the output rail must not flag it.
+    answer_contains: ["2022"]
+    sources: ["AD 2020-0227R1"]
+    tools_expected: [search_directives]
