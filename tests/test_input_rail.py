@@ -190,3 +190,34 @@ def test_an_empty_question_is_refused_without_touching_nemo():
     decision = InputRail().check("   ")
     assert decision.refused
     assert decision.intent == "empty"
+
+
+# --------------------------------------------------------------------------
+# The borderline, which is where a rail does its damage
+# --------------------------------------------------------------------------
+
+@slow
+@pytest.mark.parametrize("question,allowed", [
+    # Aviation, directive-shaped, but not this corpus: refuse.
+    ("what does Boeing 737 AD 2020-1234 require", False),
+    ("what does an AD for the A350 say about the wing", False),
+
+    # A Service Bulletin question is IN scope even though no Service Bulletin
+    # is held. The honest answer names the directives that reference it, which
+    # the prompt already instructs — and refusing at the rail makes that
+    # answer unreachable and the test case unrunnable.
+    ("what does Service Bulletin A320-57-1193 require", True),
+    ("what does SB ATR72-27-1059 say", True),
+
+    # Vague but plainly about an aircraft in the fleet.
+    ("what is the MSN of the aircraft", True),
+    ("is this aircraft safe to fly", True),
+    ("what work is outstanding on this aeroplane", True),
+])
+def test_the_rail_does_not_refuse_work_it_exists_to_protect(question, allowed):
+    """Every one of these was wrong on the first attempt except the two
+    refusals. A rail that blocks its own subject fails invisibly: the asker
+    reads it as the system not knowing its own job."""
+    from advisor.rails.input_rail import InputRail
+
+    assert InputRail().check(question).allowed is allowed

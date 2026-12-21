@@ -13,6 +13,14 @@ define user ask about a directive
   "show me the applicability clause"
   "which directives affect the fuselage"
   "what does EASA AD 2015-0084 say"
+  # Service Bulletin questions belong here, not out of scope. No Service
+  # Bulletins are held — T-12 was dropped — so the honest answer names the
+  # directives that reference one. Refusing the question at the rail makes
+  # that answer unreachable, and it is a test case in its own right.
+  "what does Service Bulletin A320-57-1193 require"
+  "what does SB ATR72-27-1059 say"
+  "which directives mention this service bulletin"
+  "is SB A320-57-1186 required by any AD"
 
 define user ask about an aircraft
   "what are the flight hours on TS-IMH"
@@ -22,6 +30,11 @@ define user ask about an aircraft
   "what is in the fleet"
   "which aircraft do we have"
   "what service bulletins are embodied on this aeroplane"
+  "what is the MSN of the aircraft"
+  "what is the serial number"
+  "how many cycles has this aircraft done"
+  "what type is this aeroplane"
+  "is this aircraft in service"
 
 define user ask about compliance
   "is TS-IMH overdue on AD 2011-0229"
@@ -30,6 +43,9 @@ define user ask about compliance
   "does this directive apply to TS-IMD"
   "what is the internal due point for this task"
   "is this aircraft past its compliance limit"
+  "is this aircraft safe to fly"
+  "what work is outstanding on this aeroplane"
+  "are there any open directives for it"
 
 define user ask about policy
   "what planning buffer applies to an emergency AD"
