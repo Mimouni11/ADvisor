@@ -79,6 +79,7 @@ class AgentAnswer:
     refused_by_rail: bool = False
     rail_intent: str = ""
     rail_seconds: float = 0.0
+    output_violations: list = field(default_factory=list)
     # Which model actually answered. The configured one may have been
     # refused and the fallback used instead, and an answer from a different
     # model than the one named is a fact the trace has to carry.
@@ -152,7 +153,7 @@ class Agent:
     def __init__(self, model=None, tools=None, system_prompt: str = "",
                  max_steps: int = DEFAULT_MAX_STEPS, checkpointer=None,
                  on_event=None, context_window: int = 0, provider: str = "",
-                 input_rail=None):
+                 input_rail=None, output_rail: bool = False):
         if max_steps < 1:
             raise ValueError("max_steps must be at least 1")
         self.tools = list(tools or [])
@@ -166,6 +167,9 @@ class Agent:
         # Checked before anything else runs. A question outside the subject
         # should cost nothing — not a model call, not a retrieval.
         self.input_rail = input_rail
+        # Checked after the run, against the run: whether the answer is
+        # supported by what actually happened.
+        self.output_rail = output_rail
         # A run makes several network calls and loads two local models on its
         # first search. Without progress, a slow step and a hung one look the
         # same from outside.
@@ -229,6 +233,16 @@ class Agent:
                 seconds=round(time.time() - started, 3),
                 failed=f"{type(error).__name__}: {error}"))
             raise
+
+        # When the primary was refused, its failed attempt is recorded as its
+        # own call. Otherwise one long entry is attributed to the fallback and
+        # a primary that times out slowly reads as a slow fallback.
+        attempt = getattr(self.model, "last_primary_failure", None)
+        if attempt:
+            self._model_calls.append(ModelCall(
+                step=state["steps"], model=attempt["model"],
+                seconds=attempt["seconds"], failed=attempt["error"]))
+            self.model.last_primary_failure = None
 
         self._model_calls.append(ModelCall(
             step=state["steps"],
@@ -342,7 +356,7 @@ class Agent:
             # rather than returning its empty final message.
             text = STEP_CAP_REPLY.format(steps=state["steps"])
 
-        return AgentAnswer(
+        answer = AgentAnswer(
             text=text,
             steps=state["steps"],
             over_budget=bool(state.get("over_budget")),
@@ -356,6 +370,19 @@ class Agent:
             seconds=time.time() - started,
             messages=messages,
         )
+
+        if self.output_rail:
+            # Checked against the run rather than against the wording: whether
+            # the calculator ran is a fact about what happened, not something
+            # to infer from a sentence.
+            from advisor.rails import output_rail  # noqa: PLC0415
+
+            verdict = output_rail.check(answer)
+            if verdict.flagged:
+                self.on_event("output_rail", ", ".join(verdict.violations))
+                answer.output_violations = list(verdict.violations)
+                answer.text = output_rail.annotate(answer.text, verdict)
+        return answer
 
 
     def _model_used(self) -> str:
@@ -434,4 +461,5 @@ def build_agent(settings=None, system_prompt: str = "", tools=None,
         context_window=settings.context_window,
         provider=settings.provider,
         input_rail=_rail_for(settings) if input_rail is None else input_rail,
+        output_rail=getattr(settings, "output_rail", False),
     )
