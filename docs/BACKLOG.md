@@ -638,6 +638,38 @@ checked without it.
 **A superseded label travels in the row and in a top-level `notes` list.** The boolean is
 invisible to a model composing a reply; the sentence is not.
 
+### T-44 findings
+
+**Separating provider time from local time paid off on the first real trace.** A run that
+took 56.7s was 44.8s waiting on Gemini and 11.9s retrieving — and of that 44.8s, a *single*
+model call took 39.7s while the other three took 0.9s, 1.6s and 2.7s. From the terminal the
+search looked slow; it was not. One provider call ate 70% of the run. That is not visible
+in a total, and it is the question the trace exists to answer.
+
+The slow call was the first one carrying a full `search_directives` result, where the token
+count jumps from 2,219 to 3,808. Whether that is the payload or the provider is not
+answerable from one run, but it is now measurable across many.
+
+**An unreported token count is `None`, not `0`.** Zero is a number that sums into a wrong
+total; a missing count is not a count of nothing. Gemini does report `usage_metadata`, so
+the counts are real here, but a provider that does not must not silently contribute zeros
+to a cost figure.
+
+**Both T-40 trace lessons are built in.** Values are kept whole to 4,000 characters and,
+when cut, the record says `truncated` and the true length. Citations are never shortened at
+all — that is the list whose truncation made a grounded answer look invented.
+
+**Writing is off by default.** An ordinary question leaves nothing behind; `--trace` opts
+in, and `eval/results/**` is gitignored. A trace that will not parse is skipped on read
+rather than breaking the rest.
+
+**A schema flaw surfaced while testing it, not while writing it.** `search_directives`
+required a `query`, so a model calling `search_directives(ad_number='2011-0229')` — asking
+for that directive, which is exactly what "what does AD X require?" means — was rejected by
+Pydantic before the tool ran. Requiring a query there forces the caller to invent one, and
+an invented query ranks six passages it wanted all of. `query` is now optional when a
+directive is named.
+
 ### T-41 findings
 
 **One prompt, one source.** It had been copied into a script, a comparison tool and a test
@@ -834,7 +866,7 @@ run in parallel with corpus collection while Phase 1 is blocked.
 | T-41 | System prompt + tool-choice guidance; aircraft type passed from `get_aircraft` into `search_directives` | M | T-40 | **done** |
 | T-42 | Input rail (NeMo Guardrails): refuse out-of-scope before the agent runs | M | T-40 | todo |
 | T-43 | Output rail: answer cites sources; no deadline stated without a calculator result | M | T-40 | todo |
-| T-44 | Run trace: tool calls, documents cited, model calls, latency — the input to the metrics | S | T-40 | todo |
+| T-44 | Run trace: tool calls, documents cited, model calls, latency — the input to the metrics | S | T-40 | **done** |
 
 ---
 
@@ -939,8 +971,9 @@ complete: all four tools, their errors and their descriptions.
 **Phase 4 has started.** T-40 is done — the agent answers real questions end to end,
 chaining up to four tools, against Gemini for development with the provider kept as a
 setting so Phase 6 can still gate local models. T-41 is done too: one prompt, with its guidance verified against a real
-model rather than asserted. Next is T-44 (the run trace, already half-built), then the two
-rails, T-42 and T-43. T-23b now
+model rather than asserted. T-44 is done as well. What remains in Phase 4 is the two
+rails: T-42 refusing out-of-scope questions before the agent runs, and T-43 checking the
+answer on the way out. T-23b now
 is re-scoped: the cross-encoder turned out to promote identifier matches rather than bury
 them, so the pin is insurance and the pool width did most of the work the injection was
 meant to do. See the T-24b findings.
