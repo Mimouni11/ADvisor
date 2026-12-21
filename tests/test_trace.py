@@ -236,3 +236,67 @@ def test_a_trace_round_trips():
     assert restored.run_id == original.run_id
     assert len(restored.model_calls) == len(original.model_calls)
     assert isinstance(restored.model_calls[0], ModelCall)
+
+
+# --------------------------------------------------------------------------
+# Writing and reading back
+# --------------------------------------------------------------------------
+
+def test_a_trace_is_written_and_read_back(tmp_path):
+    from advisor.agent.trace import read_trace, write_trace
+
+    answer, _ = run([calls("echo", {"value": "a"}), says("done")])
+    original = from_answer(answer, "a question", provider="gemini")
+
+    path = write_trace(original, tmp_path)
+    assert path.exists()
+
+    restored = read_trace(path)
+    assert restored.run_id == original.run_id
+    assert restored.question == "a question"
+    assert len(restored.model_calls) == 2
+
+
+def test_filenames_sort_chronologically(tmp_path):
+    """So the directory reads in order without parsing every file."""
+    from advisor.agent.trace import Trace, write_trace
+
+    first = write_trace(Trace(started_at="2026-12-21T09:00:00+00:00"), tmp_path)
+    second = write_trace(Trace(started_at="2026-12-21T17:00:00+00:00"), tmp_path)
+    assert sorted([first.name, second.name]) == [first.name, second.name]
+
+
+def test_two_runs_in_the_same_second_do_not_collide(tmp_path):
+    from advisor.agent.trace import Trace, write_trace
+
+    stamp = "2026-12-21T09:00:00+00:00"
+    one = write_trace(Trace(started_at=stamp), tmp_path)
+    two = write_trace(Trace(started_at=stamp), tmp_path)
+    assert one != two
+    assert len(list(tmp_path.glob("*.json"))) == 2
+
+
+def test_reading_a_directory_returns_everything_in_order(tmp_path):
+    from advisor.agent.trace import Trace, read_all, write_trace
+
+    for hour in ("09", "12", "17"):
+        write_trace(Trace(started_at=f"2026-12-21T{hour}:00:00+00:00",
+                          question=hour), tmp_path)
+
+    assert [t.question for t in read_all(tmp_path)] == ["09", "12", "17"]
+
+
+def test_an_unreadable_file_does_not_break_the_rest(tmp_path):
+    """One bad run should not make every other run unreadable."""
+    from advisor.agent.trace import Trace, read_all, write_trace
+
+    write_trace(Trace(question="good"), tmp_path)
+    (tmp_path / "broken.json").write_text("{not json", encoding="utf-8")
+
+    assert [t.question for t in read_all(tmp_path)] == ["good"]
+
+
+def test_reading_a_directory_that_does_not_exist_is_empty(tmp_path):
+    from advisor.agent.trace import read_all
+
+    assert read_all(tmp_path / "nothing-here") == []

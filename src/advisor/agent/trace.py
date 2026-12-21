@@ -198,3 +198,43 @@ def from_answer(answer, question: str, provider: str = "",
         tool_calls=tool_calls,
         citations=list(answer.citations),
     )
+
+
+def write_trace(trace: Trace, directory: Path = DEFAULT_TRACE_DIR) -> Path:
+    """Write one trace as JSON. Returns where it landed.
+
+    Named by timestamp then run id, so the directory sorts chronologically and
+    two runs in the same second cannot collide.
+    """
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+
+    stamp = (trace.started_at or datetime.now(timezone.utc).isoformat()) \
+        .replace(":", "").replace("-", "")[:15]
+    path = directory / f"{stamp}-{trace.run_id}.json"
+    path.write_text(trace.to_json(), encoding="utf-8")
+    return path
+
+
+def read_trace(path: Path) -> Trace:
+    """Read one trace back."""
+    return Trace.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def read_all(directory: Path = DEFAULT_TRACE_DIR) -> list[Trace]:
+    """Every trace in a directory, oldest first.
+
+    A file that will not parse is skipped rather than killing the read: one
+    bad run should not make the rest unreadable.
+    """
+    directory = Path(directory)
+    if not directory.exists():
+        return []
+
+    traces = []
+    for path in sorted(directory.glob("*.json")):
+        try:
+            traces.append(read_trace(path))
+        except (ValueError, TypeError):
+            continue
+    return traces
