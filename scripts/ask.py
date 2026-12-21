@@ -20,27 +20,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import warnings  # noqa: E402
 
-from advisor.agent import build_agent  # noqa: E402
+from advisor.agent import SYSTEM_PROMPT, build_agent  # noqa: E402
 
 # The provider warns once per call that this model ignores temperature. True,
 # harmless, and it buries the output.
 warnings.filterwarnings("ignore", message=".*sampling defaults.*")
 from advisor.config import ConfigError, load_settings  # noqa: E402
-
-# A placeholder until T-41 writes this properly. Enough to make the tools be
-# used at all; the real tool-choice guidance is its own task.
-SYSTEM_PROMPT = """\
-You help maintenance engineers with EASA Airworthiness Directives for the
-ATR 72 and A320 families.
-
-Answer only from what the tools return. If the tools do not support an answer,
-say so. Never state a compliance date that did not come from compute_compliance,
-and never decide that a directive applies to an aircraft without checking its
-serial number and embodied modifications with get_aircraft.
-
-Cite what you used, by AD number and section or by policy clause.
-"""
-
 
 def show(answer, quiet: bool = False) -> None:
     if not quiet:
@@ -60,6 +45,12 @@ def show(answer, quiet: bool = False) -> None:
             # only four other clauses.
             for citation in call.citations:
                 print(f"       -> {citation}")
+        if answer.used_fallback:
+            print(f"  !! the configured model was refused; "
+                  f"{answer.model_used} answered instead")
+        if answer.over_budget:
+            print("  !! the request did not fit the context window; "
+                  "nothing was sent to the model")
         if answer.stopped_at_cap:
             print("  !! stopped at the step cap")
         if answer.answered_without_evidence:

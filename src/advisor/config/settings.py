@@ -28,8 +28,13 @@ DEFAULT_PROVIDER = "gemini"
 # Model names are retired without warning: gemini-2.0-flash returned 404 with
 # "no longer available, use gemini-3.8-flash". Treat this as a stale hint, not
 # a fact — ADVISOR_LLM_MODEL is the real setting.
+# Lite by default, and the reason is the quota rather than the quality.
+# gemini-3.8-flash allows 20 requests per DAY on the free tier — about four
+# questions, since each question is several model calls. The lite models are
+# capped per MINUTE instead (15), which pacing can live with and a daily wall
+# cannot.
 DEFAULT_MODELS = {
-    "gemini": "gemini-3.8-flash",
+    "gemini": "gemini-3.1-flash-lite",
     "ollama": "qwen2.5:7b",
 }
 
@@ -41,7 +46,7 @@ DEFAULT_MODELS = {
 # same family are likely to share capacity, so naming a sibling would buy
 # nothing when that family is the thing under load.
 DEFAULT_FALLBACK = {
-    "gemini": "gemini-3.1-flash-lite",
+    "gemini": "gemini-3.5-flash-lite",
     "ollama": "qwen2.5:3b",
 }
 

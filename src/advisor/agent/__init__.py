@@ -6,6 +6,10 @@ from advisor.agent.budget import (
     estimate_tokens,
     measure,
 )
+from advisor.agent.prompt import (
+    SYSTEM_PROMPT,
+    build_system_prompt,
+)
 from advisor.agent.loop import (
     DEFAULT_MAX_STEPS,
     Agent,
@@ -27,6 +31,7 @@ from advisor.agent.bindings import (
 
 __all__ = [
     "COMPUTE_COMPLIANCE_DESCRIPTION",
+    "SYSTEM_PROMPT",
     "DEFAULT_MAX_STEPS",
     "Agent",
     "AgentAnswer",
@@ -39,6 +44,7 @@ __all__ = [
     "SearchPolicyArgs",
     "ToolCallRecord",
     "build_agent",
+    "build_system_prompt",
     "build_tools",
     "estimate_tokens",
     "measure",

@@ -73,6 +73,11 @@ class AgentAnswer:
     tool_calls: list[ToolCallRecord] = field(default_factory=list)
     stopped_at_cap: bool = False
     over_budget: bool = False
+    # Which model actually answered. The configured one may have been
+    # refused and the fallback used instead, and an answer from a different
+    # model than the one named is a fact the trace has to carry.
+    model_used: str = ""
+    used_fallback: bool = False
     seconds: float = 0.0
     messages: list = field(default_factory=list)
 
@@ -274,11 +279,23 @@ class Agent:
             text=text,
             steps=state["steps"],
             over_budget=bool(state.get("over_budget")),
+            model_used=self._model_used(),
+            used_fallback=bool(getattr(self.model, "used_fallback", False)),
             tool_calls=list(self._calls),
             stopped_at_cap=stopped,
             seconds=time.time() - started,
             messages=messages,
         )
+
+
+    def _model_used(self) -> str:
+        """The model that answered, which is not always the one configured."""
+        model = self.model
+        if getattr(model, "used_fallback", False):
+            return getattr(model, "fallback_name", "")
+        return (getattr(model, "primary_name", "")
+                or getattr(model, "model", "")
+                or getattr(getattr(model, "bound", None), "model", ""))
 
 
 def _short(args: dict, limit: int = 60) -> str:

@@ -32,20 +32,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 warnings.filterwarnings("ignore", message=".*sampling defaults.*")
 
-from advisor.agent import build_agent  # noqa: E402
+from advisor.agent import SYSTEM_PROMPT, build_agent  # noqa: E402
 from advisor.config import load_settings  # noqa: E402
-
-SYSTEM_PROMPT = """\
-You help maintenance engineers with EASA Airworthiness Directives for the
-ATR 72 and A320 families.
-
-Answer only from what the tools return. If the tools do not support an answer,
-say so. Never state a compliance date that did not come from compute_compliance,
-and never decide that a directive applies to an aircraft without checking its
-serial number and embodied modifications with get_aircraft.
-
-Cite what you used, by AD number and section or by policy clause.
-"""
 
 DEFAULT_MODELS = [
     "gemini-3.8-flash",
