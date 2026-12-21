@@ -300,3 +300,48 @@ def test_reading_a_directory_that_does_not_exist_is_empty(tmp_path):
     from advisor.agent.trace import read_all
 
     assert read_all(tmp_path / "nothing-here") == []
+
+
+# --------------------------------------------------------------------------
+# A run that died
+# --------------------------------------------------------------------------
+
+def test_a_failed_run_still_produces_a_record():
+    """The run you most want evidence about used to leave none: the error was
+    printed and the calls already made were discarded."""
+    class Broken:
+        def __init__(self):
+            self.calls = 0
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def invoke(self, *args, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return calls("echo", {"value": "a"})
+            raise RuntimeError("503 UNAVAILABLE")
+
+    agent = Agent(model=Broken(), tools=[echo_tool(citation="AD 2011-0229")])
+    try:
+        agent.ask("a question")
+    except Exception as error:                          # noqa: BLE001
+        trace = from_answer(agent.partial("a question", error), "a question")
+    else:
+        pytest.fail("expected the run to fail")
+
+    assert trace.failed
+    assert "503" in trace.failed
+    assert not trace.is_clean
+    assert trace.tool_calls, "the work done before the failure was lost"
+    assert trace.citations == ["AD 2011-0229"]
+    assert len(trace.model_calls) == 2          # the one that worked, and the one that did not
+    assert trace.model_calls[-1].failed
+
+
+def test_a_successful_run_is_not_marked_failed():
+    """With a tool call: an answer composed from nothing is correctly not
+    clean, which is what answered_without_evidence is for."""
+    trace = from_answer(run([calls("echo", {"value": "a"}), says("fine")])[0], "q")
+    assert trace.failed == ""
+    assert trace.is_clean

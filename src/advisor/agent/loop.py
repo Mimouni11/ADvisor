@@ -75,6 +75,7 @@ class AgentAnswer:
     stopped_at_cap: bool = False
     over_budget: bool = False
     model_calls: list = field(default_factory=list)
+    failed: str = ""
     # Which model actually answered. The configured one may have been
     # refused and the fallback used instead, and an answer from a different
     # model than the one named is a fact the trace has to carry.
@@ -331,6 +332,25 @@ class Agent:
         return (getattr(model, "primary_name", "")
                 or getattr(model, "model", "")
                 or getattr(getattr(model, "bound", None), "model", ""))
+
+
+    def partial(self, question: str, error: Exception) -> AgentAnswer:
+        """What the run managed before it died.
+
+        A run that fails is the one you most want evidence about, and until
+        now it left none: the error was printed and the calls already recorded
+        were thrown away. The answer text carries the error so a trace of a
+        failed run says what killed it.
+        """
+        return AgentAnswer(
+            text=f"The run failed: {type(error).__name__}: {error}",
+            steps=len(self._calls),
+            tool_calls=list(self._calls),
+            model_calls=list(self._model_calls),
+            model_used=self._model_used(),
+            used_fallback=bool(getattr(self.model, "used_fallback", False)),
+            failed=f"{type(error).__name__}: {error}",
+        )
 
 
 def _short(args: dict, limit: int = 60) -> str:

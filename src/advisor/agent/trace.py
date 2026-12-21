@@ -86,6 +86,7 @@ class Trace:
     stopped_at_cap: bool = False
     over_budget: bool = False
     answered_without_evidence: bool = False
+    failed: str = ""
 
     model_calls: list[ModelCall] = field(default_factory=list)
     tool_calls: list[dict] = field(default_factory=list)
@@ -106,7 +107,7 @@ class Trace:
     @property
     def is_clean(self) -> bool:
         """Whether this run reached an answer without anything going wrong."""
-        return not (self.stopped_at_cap or self.over_budget
+        return not (self.failed or self.stopped_at_cap or self.over_budget
                     or self.answered_without_evidence or self.failed_tools
                     or any(c.failed for c in self.model_calls))
 
@@ -194,6 +195,7 @@ def from_answer(answer, question: str, provider: str = "",
         stopped_at_cap=answer.stopped_at_cap,
         over_budget=bool(getattr(answer, "over_budget", False)),
         answered_without_evidence=answer.answered_without_evidence,
+        failed=getattr(answer, "failed", ""),
         model_calls=model_calls,
         tool_calls=tool_calls,
         citations=list(answer.citations),

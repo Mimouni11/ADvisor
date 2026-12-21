@@ -158,6 +158,13 @@ def main() -> int:
         answer = agent.ask(question)
     except Exception as error:                          # noqa: BLE001
         print(explain_provider_error(error, settings))
+        if args.trace:
+            # A run that failed is the one worth having evidence about, and
+            # the calls made before it died are already recorded.
+            path = write_trace(from_answer(
+                agent.partial(question, error), question,
+                provider=settings.provider, model_configured=settings.model))
+            print(f"trace: {path}")
         return 3
 
     show(answer, args.quiet)
