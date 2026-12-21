@@ -150,7 +150,7 @@ def _present(result) -> dict[str, Any]:
     }
 
 
-def search_directives(query: str, aircraft_type: str | None = None,
+def search_directives(query: str = "", aircraft_type: str | None = None,
                       target: str | None = None,
                       ad_number: str | None = None,
                       include_superseded: bool = False,
@@ -165,6 +165,15 @@ def search_directives(query: str, aircraft_type: str | None = None,
     it is asked. Naming the AD selects its sections directly.
     """
     filters = {"ad_number": ad_number} if ad_number else None
+
+    # Naming a directive and asking for nothing in particular is a real
+    # request — "what does AD 2011-0229 require?" wants the directive, not a
+    # search within it. Requiring a query there forces the caller to invent
+    # one, and a model that invents a poor one gets a poor ranking of six
+    # passages it wanted all of.
+    if ad_number and not (query or "").strip():
+        query = "applicability required actions compliance"
+
     return _run(DIRECTIVES, retriever, query, SEARCH_DIRECTIVES_DESCRIPTION, k,
                 aircraft_type=aircraft_type, target=target, filters=filters,
                 include_superseded=include_superseded)

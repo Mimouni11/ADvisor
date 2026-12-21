@@ -21,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import warnings  # noqa: E402
 
 from advisor.agent import SYSTEM_PROMPT, build_agent  # noqa: E402
+from advisor.agent.trace import from_answer, write_trace  # noqa: E402
 
 # The provider warns once per call that this model ignores temperature. True,
 # harmless, and it buries the output.
@@ -101,6 +102,9 @@ def main() -> int:
     ap.add_argument("--chat", action="store_true",
                     help="keep a conversation; blank line or 'exit' to stop")
     ap.add_argument("--max-steps", type=int, default=None)
+    ap.add_argument("--trace", action="store_true",
+                    help="write a JSON trace of the run; off by default so an "
+                         "ordinary question leaves nothing behind")
     args = ap.parse_args()
 
     try:
@@ -151,10 +155,24 @@ def main() -> int:
     if not question:
         ap.error("ask a question, or use --chat")
     try:
-        show(agent.ask(question), args.quiet)
+        answer = agent.ask(question)
     except Exception as error:                          # noqa: BLE001
         print(explain_provider_error(error, settings))
+        if args.trace:
+            # A run that failed is the one worth having evidence about, and
+            # the calls made before it died are already recorded.
+            path = write_trace(from_answer(
+                agent.partial(question, error), question,
+                provider=settings.provider, model_configured=settings.model))
+            print(f"trace: {path}")
         return 3
+
+    show(answer, args.quiet)
+    if args.trace:
+        path = write_trace(from_answer(
+            answer, question, provider=settings.provider,
+            model_configured=settings.model))
+        print(f"\ntrace: {path}")
     return 0
 
 
