@@ -76,6 +76,9 @@ class AgentAnswer:
     over_budget: bool = False
     model_calls: list = field(default_factory=list)
     failed: str = ""
+    refused_by_rail: bool = False
+    rail_intent: str = ""
+    rail_seconds: float = 0.0
     # Which model actually answered. The configured one may have been
     # refused and the fallback used instead, and an answer from a different
     # model than the one named is a fact the trace has to carry.
@@ -99,7 +102,14 @@ class AgentAnswer:
 
     @property
     def answered_without_evidence(self) -> bool:
-        """Composed from the model alone. T-43 decides what to do about it."""
+        """Composed from the model alone. T-43 decides what to do about it.
+
+        A rail refusal is excluded: that text came from the rail, not from a
+        model inventing an answer, and treating it as unsourced would mark
+        every correct refusal as a fault.
+        """
+        if self.refused_by_rail:
+            return False
         return not self.tool_calls and bool(self.text.strip())
 
     @property
@@ -141,7 +151,8 @@ class Agent:
 
     def __init__(self, model=None, tools=None, system_prompt: str = "",
                  max_steps: int = DEFAULT_MAX_STEPS, checkpointer=None,
-                 on_event=None, context_window: int = 0, provider: str = ""):
+                 on_event=None, context_window: int = 0, provider: str = "",
+                 input_rail=None):
         if max_steps < 1:
             raise ValueError("max_steps must be at least 1")
         self.tools = list(tools or [])
@@ -152,6 +163,9 @@ class Agent:
         # worked.
         self.context_window = context_window
         self.provider = provider
+        # Checked before anything else runs. A question outside the subject
+        # should cost nothing — not a model call, not a retrieval.
+        self.input_rail = input_rail
         # A run makes several network calls and loads two local models on its
         # first search. Without progress, a slow step and a hung one look the
         # same from outside.
@@ -293,6 +307,24 @@ class Agent:
         self._calls: list[ToolCallRecord] = []
         self._model_calls: list[ModelCall] = []
         started = time.time()
+
+        if self.input_rail is not None:
+            decision = self.input_rail.check(question)
+            if decision.refused:
+                # Nothing ran: no model call, no retrieval. The refusal says
+                # what the system does cover so the question can be rephrased.
+                self.on_event("rail", f"refused: {decision.intent}")
+                return AgentAnswer(
+                    text=decision.message,
+                    seconds=round(time.time() - started, 3),
+                    refused_by_rail=True,
+                    rail_intent=decision.intent,
+                    rail_seconds=decision.seconds,
+                )
+            rail_seconds = decision.seconds
+            rail_intent = decision.intent
+        else:
+            rail_seconds, rail_intent = 0.0, ""
         config = {"configurable": {"thread_id": thread_id}} if thread_id else {}
 
         state = self.graph.invoke(
@@ -319,6 +351,8 @@ class Agent:
             tool_calls=list(self._calls),
             model_calls=list(self._model_calls),
             stopped_at_cap=stopped,
+            rail_intent=rail_intent,
+            rail_seconds=rail_seconds,
             seconds=time.time() - started,
             messages=messages,
         )
@@ -369,8 +403,18 @@ def _text_of(message) -> str:
     return str(content)
 
 
+def _rail_for(settings):
+    """The input rail, when configured. Imported here so a run with the rail
+    off pays neither NeMo's import nor its embedding model."""
+    if not getattr(settings, "input_rail", False):
+        return None
+    from advisor.rails.input_rail import InputRail  # noqa: PLC0415
+
+    return InputRail()
+
+
 def build_agent(settings=None, system_prompt: str = "", tools=None,
-                checkpointer=None, on_event=None) -> Agent:
+                checkpointer=None, on_event=None, input_rail=None) -> Agent:
     """An agent wired to the configured provider.
 
     Imported lazily so that importing this module costs nothing: a test with a
@@ -389,4 +433,5 @@ def build_agent(settings=None, system_prompt: str = "", tools=None,
         on_event=on_event,
         context_window=settings.context_window,
         provider=settings.provider,
+        input_rail=_rail_for(settings) if input_rail is None else input_rail,
     )

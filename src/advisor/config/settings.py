@@ -73,6 +73,7 @@ class Settings:
     context_window: int = 0
     request_timeout: float = 90.0
     fallback_model: str = ""
+    input_rail: bool = True
     extras: dict = field(default_factory=dict)
 
     @property
@@ -82,6 +83,13 @@ class Settings:
 
 def _env(name: str, default: str = "") -> str:
     return (os.environ.get(name) or default).strip()
+
+
+def _flag(override, raw: str) -> bool:
+    """A boolean setting, from an override or the environment."""
+    if override is not None:
+        return bool(override)
+    return raw.strip().lower() not in ("0", "false", "no", "off", "")
 
 
 def load_settings(env_file: str | None = ".env", **overrides) -> Settings:
@@ -125,6 +133,8 @@ def load_settings(env_file: str | None = ".env", **overrides) -> Settings:
             "ollama_num_ctx",
             _env("OLLAMA_NUM_CTX", str(DEFAULT_OLLAMA_NUM_CTX))
             or DEFAULT_OLLAMA_NUM_CTX)),
+        input_rail=_flag(overrides.get("input_rail"),
+                         _env("ADVISOR_INPUT_RAIL", "1")),
         request_timeout=float(overrides.get(
             "request_timeout", _env("ADVISOR_REQUEST_TIMEOUT", "90") or 90)),
         ollama_base_url=overrides.get(

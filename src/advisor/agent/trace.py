@@ -87,6 +87,9 @@ class Trace:
     over_budget: bool = False
     answered_without_evidence: bool = False
     failed: str = ""
+    refused_by_rail: bool = False
+    rail_intent: str = ""
+    rail_seconds: float = 0.0
 
     model_calls: list[ModelCall] = field(default_factory=list)
     tool_calls: list[dict] = field(default_factory=list)
@@ -107,6 +110,8 @@ class Trace:
     @property
     def is_clean(self) -> bool:
         """Whether this run reached an answer without anything going wrong."""
+        # A rail refusal is a correct outcome, not a fault: the question was
+        # outside the subject and nothing went wrong in refusing it.
         return not (self.failed or self.stopped_at_cap or self.over_budget
                     or self.answered_without_evidence or self.failed_tools
                     or any(c.failed for c in self.model_calls))
@@ -196,6 +201,9 @@ def from_answer(answer, question: str, provider: str = "",
         over_budget=bool(getattr(answer, "over_budget", False)),
         answered_without_evidence=answer.answered_without_evidence,
         failed=getattr(answer, "failed", ""),
+        refused_by_rail=bool(getattr(answer, "refused_by_rail", False)),
+        rail_intent=getattr(answer, "rail_intent", ""),
+        rail_seconds=getattr(answer, "rail_seconds", 0.0),
         model_calls=model_calls,
         tool_calls=tool_calls,
         citations=list(answer.citations),

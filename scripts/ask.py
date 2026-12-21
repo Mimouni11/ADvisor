@@ -46,6 +46,9 @@ def show(answer, quiet: bool = False) -> None:
             # only four other clauses.
             for citation in call.citations:
                 print(f"       -> {citation}")
+        if answer.refused_by_rail:
+            print(f"  !! refused by the input rail ({answer.rail_intent}, "
+                  f"{answer.rail_seconds * 1000:.0f}ms) — nothing was run")
         if answer.used_fallback:
             print(f"  !! the configured model was refused; "
                   f"{answer.model_used} answered instead")
@@ -102,15 +105,20 @@ def main() -> int:
     ap.add_argument("--chat", action="store_true",
                     help="keep a conversation; blank line or 'exit' to stop")
     ap.add_argument("--max-steps", type=int, default=None)
+    ap.add_argument("--no-rail", action="store_true",
+                    help="skip the input rail, to see what it costs")
     ap.add_argument("--trace", action="store_true",
                     help="write a JSON trace of the run; off by default so an "
                          "ordinary question leaves nothing behind")
     args = ap.parse_args()
 
     try:
-        settings = load_settings()
+        overrides = {}
         if args.max_steps:
-            settings = load_settings(max_steps=args.max_steps)
+            overrides["max_steps"] = args.max_steps
+        if args.no_rail:
+            overrides["input_rail"] = False
+        settings = load_settings(**overrides)
         print(f"provider={settings.provider} model={settings.model} "
               f"max_steps={settings.max_steps}")
 
@@ -129,6 +137,7 @@ def main() -> int:
                             checkpointer=checkpointer, on_event=progress)
         fallback = (f"  fallback={settings.fallback_model}"
                     if settings.fallback_model else "")
+        print(f"input rail: {'on' if settings.input_rail else 'off'}")
         print(f"timeout={settings.request_timeout:.0f}s{fallback}  "
               f"(first search loads e5 and the reranker, ~10s)")
     except ConfigError as error:
