@@ -6,6 +6,12 @@ from advisor.agent.budget import (
     estimate_tokens,
     measure,
 )
+from advisor.agent.trace import (
+    SCHEMA_VERSION,
+    ModelCall,
+    Trace,
+    from_answer,
+)
 from advisor.agent.prompt import (
     SYSTEM_PROMPT,
     build_system_prompt,
@@ -31,6 +37,7 @@ from advisor.agent.bindings import (
 
 __all__ = [
     "COMPUTE_COMPLIANCE_DESCRIPTION",
+    "SCHEMA_VERSION",
     "SYSTEM_PROMPT",
     "DEFAULT_MAX_STEPS",
     "Agent",
@@ -42,8 +49,11 @@ __all__ = [
     "GetAircraftArgs",
     "SearchDirectivesArgs",
     "SearchPolicyArgs",
+    "ModelCall",
     "ToolCallRecord",
+    "Trace",
     "build_agent",
+    "from_answer",
     "build_system_prompt",
     "build_tools",
     "estimate_tokens",

@@ -41,6 +41,7 @@ from langgraph.graph.message import add_messages
 
 from advisor.agent.bindings import read_tool_output
 from advisor.agent.budget import advice, measure
+from advisor.agent.trace import ModelCall, finish_reason_of, tokens_of
 
 DEFAULT_MAX_STEPS = 6
 
@@ -73,6 +74,7 @@ class AgentAnswer:
     tool_calls: list[ToolCallRecord] = field(default_factory=list)
     stopped_at_cap: bool = False
     over_budget: bool = False
+    model_calls: list = field(default_factory=list)
     # Which model actually answered. The configured one may have been
     # refused and the fallback used instead, and an answer from a different
     # model than the one named is a fact the trace has to carry.
@@ -80,6 +82,15 @@ class AgentAnswer:
     used_fallback: bool = False
     seconds: float = 0.0
     messages: list = field(default_factory=list)
+
+    @property
+    def model_seconds(self) -> float:
+        """Time spent waiting on the provider, as against local retrieval."""
+        return round(sum(c.seconds for c in self.model_calls), 3)
+
+    @property
+    def tool_seconds(self) -> float:
+        return round(sum(c.seconds for c in self.tool_calls), 3)
 
     @property
     def used_tools(self) -> bool:
@@ -191,7 +202,29 @@ class Agent:
                                                               self.provider))],
                         "over_budget": True}
 
-        return {"messages": [self.model.invoke(messages)]}
+        # Timed and recorded separately from tool calls: waiting on a provider
+        # and waiting on local retrieval have different causes and different
+        # fixes, and a single total cannot tell them apart.
+        started = time.time()
+        try:
+            reply = self.model.invoke(messages)
+        except Exception as error:                      # noqa: BLE001
+            self._model_calls.append(ModelCall(
+                step=state["steps"], model=self._model_used(),
+                seconds=round(time.time() - started, 3),
+                failed=f"{type(error).__name__}: {error}"))
+            raise
+
+        self._model_calls.append(ModelCall(
+            step=state["steps"],
+            model=self._model_used(),
+            seconds=round(time.time() - started, 3),
+            tool_calls_requested=[c.get("name", "")
+                                  for c in (getattr(reply, "tool_calls", None) or [])],
+            finish_reason=finish_reason_of(reply),
+            **tokens_of(reply),
+        ))
+        return {"messages": [reply]}
 
     def _call_tools(self, state: AgentState) -> dict:
         last = state["messages"][-1]
@@ -257,6 +290,7 @@ class Agent:
             return AgentAnswer(text="No question was asked.")
 
         self._calls: list[ToolCallRecord] = []
+        self._model_calls: list[ModelCall] = []
         started = time.time()
         config = {"configurable": {"thread_id": thread_id}} if thread_id else {}
 
@@ -282,6 +316,7 @@ class Agent:
             model_used=self._model_used(),
             used_fallback=bool(getattr(self.model, "used_fallback", False)),
             tool_calls=list(self._calls),
+            model_calls=list(self._model_calls),
             stopped_at_cap=stopped,
             seconds=time.time() - started,
             messages=messages,
