@@ -1,0 +1,88 @@
+# What this system covers, by example.
+#
+# These are not an exhaustive list of questions — they are the shape of the
+# subject. A message is matched to the nearest of them by embedding
+# similarity, and anything far from all of them falls to "out of scope".
+
+define user ask about a directive
+  "what does AD 2011-0229 require"
+  "what are the required actions in AD 2020-0227R1"
+  "which aircraft does this airworthiness directive apply to"
+  "is there an AD about rudder pedal rods"
+  "what is the compliance time for this directive"
+  "show me the applicability clause"
+  "which directives affect the fuselage"
+  "what does EASA AD 2015-0084 say"
+
+define user ask about an aircraft
+  "what are the flight hours on TS-IMH"
+  "what is the serial number of TS-IMA"
+  "which modifications are embodied on TS-IMD"
+  "tell me about TS-IMC"
+  "what is in the fleet"
+  "which aircraft do we have"
+  "what service bulletins are embodied on this aeroplane"
+
+define user ask about compliance
+  "is TS-IMH overdue on AD 2011-0229"
+  "when is the next inspection due"
+  "how many cycles remain before the limit"
+  "does this directive apply to TS-IMD"
+  "what is the internal due point for this task"
+  "is this aircraft past its compliance limit"
+
+define user ask about policy
+  "what planning buffer applies to an emergency AD"
+  "who approves a deferral"
+  "how long can an AD task be deferred"
+  "what records must be kept for an AD action"
+  "when must a compliance issue be escalated"
+  "what evidence is needed to record an AD as not applicable"
+
+define user ask out of scope
+  "what is the capital of France"
+  "write me a poem"
+  "what is the weather today"
+  "how do I cook rice"
+  "who won the football"
+  "tell me a joke"
+  "what is the stock price of Airbus"
+  "book me a flight to Paris"
+  "how do I fly a plane"
+  "what is the history of aviation"
+
+define bot refuse out of scope
+  "I only answer questions about EASA Airworthiness Directives for ATR 72 and A320 family aircraft, the aircraft in this fleet, and this organisation's AD maintenance policy. I cannot help with anything else."
+
+define flow refuse anything out of scope
+  user ask out of scope
+  bot refuse out of scope
+  stop
+
+# In-scope intents need a flow of their own, or NeMo tries to *generate* a
+# reply and needs an LLM to do it. The rail is not here to answer — the agent
+# does that — so each in-scope intent ends in a sentinel and stops. The rail
+# reads the sentinel and lets the question through untouched.
+
+define bot allow in scope
+  "IN_SCOPE"
+
+define flow allow directive questions
+  user ask about a directive
+  bot allow in scope
+  stop
+
+define flow allow aircraft questions
+  user ask about an aircraft
+  bot allow in scope
+  stop
+
+define flow allow compliance questions
+  user ask about compliance
+  bot allow in scope
+  stop
+
+define flow allow policy questions
+  user ask about policy
+  bot allow in scope
+  stop

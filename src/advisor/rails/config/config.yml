@@ -1,0 +1,25 @@
+# NeMo Guardrails input rail.
+#
+# embeddings_only: the user's message is matched to a canonical intent by
+# embedding similarity alone, with no LLM call. That matters for two reasons.
+# The free tier is capped per minute and the agent already spends several calls
+# per question, so a rail that cost one more would be paid on every question
+# including the ones it refuses. And a rail that calls a model to decide
+# whether to call a model is a strange thing to put in front of a model.
+#
+# fallback_intent: anything that resembles nothing we defined is treated as out
+# of scope. The rail errs towards refusing rather than towards letting an
+# unknown question through — see the threshold note below.
+
+models: []
+
+rails:
+  dialog:
+    user_messages:
+      embeddings_only: True
+      # Below this similarity, the message matches nothing we defined.
+      # Tuned in tests against real questions: too high refuses real work,
+      # too low lets anything through. A rail that blocks the job it exists
+      # to protect is worse than no rail.
+      embeddings_only_similarity_threshold: 0.6
+      embeddings_only_fallback_intent: "ask out of scope"
