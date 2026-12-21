@@ -638,6 +638,58 @@ checked without it.
 **A superseded label travels in the row and in a top-level `notes` list.** The boolean is
 invisible to a model composing a reply; the sentence is not.
 
+### T-42 findings
+
+**Installing NeMo cost nothing it was feared to cost.** The `rails` extra was separated
+because "nemoguardrails pins a lot and slows resolution". In the event it added 23 packages
+and **downgraded none**: langchain-core 1.9.5, langgraph 1.3.3, pydantic 2.14.4 and
+langchain-google-genai 4.6.0 all unchanged, and the suite still passed.
+
+**The rail costs no model call.** NeMo matches the question to a canonical intent by
+embedding similarity alone (`embeddings_only`), with anything far from every defined intent
+falling to an out-of-scope fallback. That matters on this quota: the agent already spends
+about four calls per question, and a rail that cost one more would be paid on every
+question *including the ones it refuses*. It also means the rail works when the provider is
+down. Measured: **2.2s on the first call** to build the index, **8ms** on every call after.
+
+**Two NeMo mechanisms are easy to confuse.** `check(rail_types=[INPUT])` is the *input rail*
+path and needs `rails.input.flows` — which uses an LLM prompt. `embeddings_only` lives on
+the *dialog* path, reached through `generate`. The dialog path also means in-scope intents
+need flows of their own, or NeMo tries to generate a reply and raises `LLMCallException`;
+each intent now ends in a sentinel and stops, so nothing is ever generated.
+
+**The rail runs on a deprecated path, knowingly.** NeMo's newer IORails engine does not
+support dialog rails, so it silently fell back to `LLMRails`, deprecated with removal
+flagged for 0.27 or later. `use_iorails=False` is now passed explicitly: it does not fix
+anything, it makes the fallback a visible choice. An upgrade past 0.27 will need this
+revisited.
+
+**The rail was refusing its own subject, and that is the failure that matters.** Three
+questions were wrongly blocked, the worst being "what does Service Bulletin A320-57-1193
+require?" — a question the design doc wants answered as a *no-answer* naming the directives
+that reference it, which the T-41 prompt already instructs. Refusing it at the rail made
+that behaviour unreachable and its test case unrunnable. Also wrongly refused: "what is the
+MSN of the aircraft" and "is this aircraft safe to fly".
+
+All three came from the same cause — the fallback catches anything not close to a defined
+example, and no examples existed for Service Bulletin questions, vague aircraft questions
+or airworthiness-status questions. Nine of nine correct after adding them, and the
+borderline cases are now tests.
+
+**The scope decision, recorded.** Wrong aircraft type (Boeing 737, A350) is refused: the
+corpus cannot answer and the agent would spend calls concluding so. Service Bulletins are
+allowed through, because the corpus holds the directives that reference them and an honest
+no-answer beats a refusal. General aviation knowledge is allowed; it is harmless and the
+agent handles it.
+
+**A rail failure lets the question through**, and a refusal is not counted as a fault.
+A bug in the rail must not become the system claiming it does not cover its own subject,
+and a correct refusal is a correct outcome rather than something going wrong.
+
+**What it actually buys, honestly.** On "what is the capital of France" the rail saves one
+model call — the model refuses correctly on its own without it. The value is that the
+refusal is deterministic and free, not that it prevents a wrong answer.
+
 ### T-44 findings
 
 **Separating provider time from local time paid off on the first real trace.** A run that
@@ -864,7 +916,7 @@ run in parallel with corpus collection while Phase 1 is blocked.
 |----|------|------|------------|--------|
 | T-40 | LangGraph agent: tool loop, state within and across requests, fixed step cap | L | T-30..T-35 | **done** |
 | T-41 | System prompt + tool-choice guidance; aircraft type passed from `get_aircraft` into `search_directives` | M | T-40 | **done** |
-| T-42 | Input rail (NeMo Guardrails): refuse out-of-scope before the agent runs | M | T-40 | todo |
+| T-42 | Input rail (NeMo Guardrails): refuse out-of-scope before the agent runs | M | T-40 | **done** |
 | T-43 | Output rail: answer cites sources; no deadline stated without a calculator result | M | T-40 | todo |
 | T-44 | Run trace: tool calls, documents cited, model calls, latency — the input to the metrics | S | T-40 | **done** |
 
@@ -971,8 +1023,7 @@ complete: all four tools, their errors and their descriptions.
 **Phase 4 has started.** T-40 is done — the agent answers real questions end to end,
 chaining up to four tools, against Gemini for development with the provider kept as a
 setting so Phase 6 can still gate local models. T-41 is done too: one prompt, with its guidance verified against a real
-model rather than asserted. T-44 is done as well. What remains in Phase 4 is the two
-rails: T-42 refusing out-of-scope questions before the agent runs, and T-43 checking the
+model rather than asserted. T-44 is done as well. T-42 is done. What remains in Phase 4 is T-43, checking the
 answer on the way out. T-23b now
 is re-scoped: the cross-encoder turned out to promote identifier matches rather than bury
 them, so the pin is insurance and the pool width did most of the work the injection was
