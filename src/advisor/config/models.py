@@ -63,6 +63,7 @@ class WithFallback:
         self.primary_name = primary_name
         self.fallback_name = fallback_name
         self.used_fallback = False
+        self.last_primary_failure = None
         self._bound = None
 
     @property
@@ -80,12 +81,23 @@ class WithFallback:
         return self
 
     def invoke(self, *args, **kwargs):
+        import time  # noqa: PLC0415
+
+        started = time.time()
         try:
             return self._primary.invoke(*args, **kwargs)
         except Exception as error:                      # noqa: BLE001
             if not any(token in str(error) or token == type(error).__name__
                        for token in RETRYABLE):
                 raise
+            # How long the primary took to fail, kept separately. Without it
+            # the trace shows one long call attributed to the fallback, and a
+            # primary that times out slowly looks like a slow fallback.
+            self.last_primary_failure = {
+                "model": self.primary_name,
+                "seconds": round(time.time() - started, 3),
+                "error": f"{type(error).__name__}: {str(error)[:120]}",
+            }
             self.used_fallback = True
             return self.fallback.invoke(*args, **kwargs)
 

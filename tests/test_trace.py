@@ -345,3 +345,26 @@ def test_a_successful_run_is_not_marked_failed():
     trace = from_answer(run([calls("echo", {"value": "a"}), says("fine")])[0], "q")
     assert trace.failed == ""
     assert trace.is_clean
+
+
+def test_a_refused_primary_is_timed_separately_from_the_fallback():
+    """WithFallback catches the primary's failure internally, so without this
+    one long entry is attributed to the fallback — and a primary that times
+    out slowly reads as a slow fallback."""
+    from advisor.config.models import WithFallback
+
+    class Slow:
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def invoke(self, *args, **kwargs):
+            raise RuntimeError("503 UNAVAILABLE")
+
+    model = WithFallback(Slow(), lambda: ScriptedModel([says("from fallback")]),
+                         "primary-x", "fallback-y")
+    answer = Agent(model=model, tools=[echo_tool()]).ask("q")
+
+    assert len(answer.model_calls) == 2
+    failed, succeeded = answer.model_calls
+    assert failed.model == "primary-x" and failed.failed
+    assert succeeded.model == "fallback-y" and not succeeded.failed

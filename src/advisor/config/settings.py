@@ -74,6 +74,7 @@ class Settings:
     request_timeout: float = 90.0
     fallback_model: str = ""
     input_rail: bool = True
+    output_rail: bool = True
     extras: dict = field(default_factory=dict)
 
     @property
@@ -135,6 +136,8 @@ def load_settings(env_file: str | None = ".env", **overrides) -> Settings:
             or DEFAULT_OLLAMA_NUM_CTX)),
         input_rail=_flag(overrides.get("input_rail"),
                          _env("ADVISOR_INPUT_RAIL", "1")),
+        output_rail=_flag(overrides.get("output_rail"),
+                          _env("ADVISOR_OUTPUT_RAIL", "1")),
         request_timeout=float(overrides.get(
             "request_timeout", _env("ADVISOR_REQUEST_TIMEOUT", "90") or 90)),
         ollama_base_url=overrides.get(

@@ -638,6 +638,41 @@ checked without it.
 **A superseded label travels in the row and in a top-level `notes` list.** The boolean is
 invisible to a model composing a reply; the sentence is not.
 
+### T-43 findings
+
+**The checks read the run, not the wording.** "Does this answer state a deadline?" is a
+question about text; "did a calculator produce it?" is a question about what happened. The
+rail reads the tool calls. That is also why NeMo was not used here, despite being used for
+T-42: its output rails see the reply, not the run.
+
+**A quoted date is not a computed one.** "effective 02 November 2020" is read off a
+directive; "due by 14 March 2027" is a conclusion only the calculator can reach. A check
+firing on any date would fire on nearly every correct answer, and **a rail that cries wolf
+is ignored** — so the trigger is the claim (`overdue`, `due by`, `remaining`, `past the
+limit`), never the digits.
+
+**A violation annotates, it does not withhold.** Recorded here because the issue asked for
+the decision to be deliberate: suppressing the answer leaves the asker unable to tell a
+blocked answer from no answer at all, and discards the retrieved evidence along with the
+suspect sentence. The claim and the warning travel together, warning first, so a reader who
+stops after one line stops having been warned rather than having been told a deadline.
+
+**A decline is not a violation.** A refusal, a no-answer and an unknown aircraft have
+nothing to cite, and that is correct. The detector missed "no Service Bulletins are held" —
+the exact phrasing the T-41 prompt tells the model to use — so the rail would have flagged
+the designed no-answer behaviour as uncited. Erring towards recognising a decline is the
+safer direction: a false warning on a correct answer teaches the reader to ignore warnings.
+
+**Verified on the real thing.** Asked what SB A320-57-1193 requires, the agent found what
+the directives say about it (sharklet retrofit, mod 160080), cited them, and said plainly
+that it does not hold the bulletin itself. The rail stayed silent, correctly.
+
+**A trace bug surfaced while reading that run.** `WithFallback` swallowed the primary's
+failure, so one 65-second call was attributed to the fallback when most of it was the
+primary failing slowly — a slow primary read as a slow fallback, which would have sent
+anyone debugging the wrong model. The refused primary is now its own record with its own
+timing and error. That is the second time the trace misled by being tidier than the truth.
+
 ### T-42 findings
 
 **Installing NeMo cost nothing it was feared to cost.** The `rails` extra was separated
@@ -917,7 +952,7 @@ run in parallel with corpus collection while Phase 1 is blocked.
 | T-40 | LangGraph agent: tool loop, state within and across requests, fixed step cap | L | T-30..T-35 | **done** |
 | T-41 | System prompt + tool-choice guidance; aircraft type passed from `get_aircraft` into `search_directives` | M | T-40 | **done** |
 | T-42 | Input rail (NeMo Guardrails): refuse out-of-scope before the agent runs | M | T-40 | **done** |
-| T-43 | Output rail: answer cites sources; no deadline stated without a calculator result | M | T-40 | todo |
+| T-43 | Output rail: answer cites sources; no deadline stated without a calculator result | M | T-40 | **done** |
 | T-44 | Run trace: tool calls, documents cited, model calls, latency — the input to the metrics | S | T-40 | **done** |
 
 ---
@@ -1023,8 +1058,10 @@ complete: all four tools, their errors and their descriptions.
 **Phase 4 has started.** T-40 is done — the agent answers real questions end to end,
 chaining up to four tools, against Gemini for development with the provider kept as a
 setting so Phase 6 can still gate local models. T-41 is done too: one prompt, with its guidance verified against a real
-model rather than asserted. T-44 is done as well. T-42 is done. What remains in Phase 4 is T-43, checking the
-answer on the way out. T-23b now
+model rather than asserted. T-44 is done as well. **Phase 4 is complete.** The agent answers real questions end to end, with a system
+prompt whose guidance is verified against a live model, a trace of everything it did, an
+input rail refusing what is out of subject before anything runs, and an output rail
+checking the answer against the run that produced it. T-23b now
 is re-scoped: the cross-encoder turned out to promote identifier matches rather than bury
 them, so the pin is insurance and the pool width did most of the work the injection was
 meant to do. See the T-24b findings.
