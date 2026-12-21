@@ -354,3 +354,22 @@ def test_a_selective_filter_is_not_lost_to_over_fetching():
     result = search_directives("anything at all", ad_number="2011-0229",
                                k=10, include_superseded=True)
     assert len(result.data) == 6
+
+
+def test_naming_an_ad_without_a_query_is_a_real_request():
+    """A model called search_directives(ad_number='2011-0229') with no query
+    and was rejected by the schema. "What does AD X require?" wants the
+    directive, not a search within it — requiring a query there makes the
+    caller invent one, and a poor invented query ranks six passages it wanted
+    all of."""
+    retriever = FakeRetriever([FakeResult("2011-0229::applicability")])
+    result = search_directives(ad_number="2011-0229", retriever=retriever)
+
+    assert result.ok
+    assert retriever.calls[0][1].strip(), "an empty query reached the retriever"
+
+
+def test_an_empty_query_with_no_ad_number_is_still_refused():
+    """The default is only sensible because the AD narrows it. Without one it
+    is a search for nothing."""
+    assert search_directives("", retriever=FakeRetriever()).error == "empty_query"

@@ -13,6 +13,7 @@ import pytest
 from advisor.agent import build_tools, read_tool_output, tool_specs
 from advisor.agent.bindings import (
     COMPUTE_COMPLIANCE_DESCRIPTION,
+    SearchDirectivesArgs,
     GET_AIRCRAFT_DESCRIPTION,
     ComputeComplianceArgs,
     _compute,
@@ -194,10 +195,19 @@ def test_a_wrongly_typed_argument_does_not_raise():
 
 
 def test_a_missing_required_argument_does_not_raise():
+    """compute_compliance, not search_directives: the latter has no required
+    argument any more, because naming a directive and asking for nothing in
+    particular is a real request."""
     tools = {t.name: t for t in build_tools()}
-    out = read_tool_output(tools["search_directives"].invoke({}))
+    out = read_tool_output(tools["compute_compliance"].invoke({}))
     assert out["ok"] is False
     assert out["error"] == "invalid_arguments"
+
+
+def test_search_directives_has_no_required_argument():
+    """A model called it with ad_number alone and was rejected by the schema
+    before the tool ran."""
+    assert not SearchDirectivesArgs.model_json_schema().get("required")
 
 
 def test_a_failure_is_shaped_like_a_success():

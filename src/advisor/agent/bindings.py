@@ -86,7 +86,10 @@ a due date that did not come from this tool.
 # --------------------------------------------------------------------------
 
 class SearchDirectivesArgs(BaseModel):
-    query: str = Field(description="What to look for in the directives.")
+    query: str = Field(
+        default="",
+        description="What to look for. May be left out when ad_number is set "
+                    "and you want the whole directive.")
     aircraft_type: Literal["ATR 72", "A320"] | None = Field(
         default=None, description="Narrow to one type family.")
     target: Literal["aircraft", "engine", "propeller", "appliance"] | None = Field(
