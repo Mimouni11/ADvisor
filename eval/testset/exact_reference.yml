@@ -107,8 +107,19 @@ queries:
       Rev.03 stays as a negative, because it is the live confusion: it is a
       real revision number in the same sentence, attached to the other
       bulletin.
+
+      Then the rerun failed it a fourth time, and the expectation was wrong
+      again: it demanded the clause's own words, "will be introduced", while
+      the answer said "had not been introduced" and "only planned to be
+      introduced at next revisions". Same fact, different words, and the
+      annotation called a correct answer wrong. What has to be true is that the
+      modification is not yet in this bulletin; which of the several correct
+      ways of saying so appears is not the test. The group below lists them.
     sources: ["AD 2014-0186"]
-    answer_contains: ["will be introduced", "A320-57-1187"]
+    answer_contains: ["A320-57-1187"]
+    answer_contains_any:
+      - ["will be introduced", "not yet", "not been introduced", "planned",
+         "next revision"]
     answer_excludes: ["1187 at Rev.03"]
     quotes: ["will be introduced at next revisions of SB A320-57-1173 and SB A320-57-1187"]
     tools_expected: [search_directives]
