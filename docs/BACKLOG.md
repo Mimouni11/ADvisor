@@ -970,7 +970,7 @@ run in parallel with corpus collection while Phase 1 is blocked.
 | T-52 | 10 sequential composite queries — **12 written**, see findings. **Corrected:** not built on exemption-only SBs — none of the thirteen is embodied anywhere in the fleet, so "exempt because the SB is embodied" does not exist as a case. Built instead on group membership, applicability *by* mod, and exception by mod or MSN | M | T-15, T-11 | done |
 | T-53 | 6 no-answer queries — non-applicable AD, aircraft not in fleet, plus **1–2 gap SBs**. **Corrected:** `sb_gaps.csv` narrows the search but does not settle it; every bulletin used was verified across all its mentions | S | T-15, T-11 | done |
 | T-54 | 6 exact-reference queries — **described** SBs, the A320 near-identical pairs (`A320-57-1186`/`1187`, `A320-25-1557`/`25A1555`), and the revision suffix. **Corrected:** no AD is held at more than one revision, so R1 vs R2 cannot be a retrievable pair; the suffix itself is testable instead, and sharper. **From T-23b:** no bulletin has a chunk of its own, so "what does SB X require?" belongs to T-53 | S | T-11 | done |
-| T-55 | 6 parallel composite queries | S | T-13, T-15 | todo |
+| T-55 | 6 parallel composite queries — several independent lookups. **Corrected:** the fleet cannot be enumerated, so the queries name the two or three aircraft they compare rather than asking about "the fleet" | S | T-13, T-15 | done |
 | T-56 | 4 no-tool + 4 out-of-scope queries | S | — | todo |
 
 Every expected answer is hand-checked against the source document or registry field.
@@ -1214,6 +1214,65 @@ for T-26's benchmark.
 **State:** 47 annotations, 0 problems. 471 tests, plus 42 slow.
 
 
+### T-55 findings
+
+**The agent cannot enumerate its own fleet.** `list_tail_numbers` exists and is not one of
+the four bound tools, and the prompt never names the aircraft, so the only way to learn the
+tails is to call get_aircraft with one that does not exist and read them out of the failure
+message. A fleet-wide question would not fit the six-step cap in any case: ten lookups plus
+a directive search is eleven calls. These queries therefore name their aircraft. Exposing
+the listing as a fifth tool is a real option and was deliberately not taken here — it widens
+Phase 5 into Phase 3, and nothing in the test set needs it yet.
+
+**The rail refused two of the six on first contact, for two separate reasons.**
+
+The policy intent had no vocabulary for *how long*. It covered what records must be kept
+and never the retention period, so "how long are the records kept" was refused while §9.3
+answers it plainly. The planning buffer had only ever been asked in the present tense and
+with the word "emergency" attached, so "what planning buffer should have applied" — which is
+how it is asked once a limit has already passed — fell through as well.
+
+The second reason was structural. The rail reads the whole message as one intent, so a
+question joining two topics matched neither strongly enough, although every refused compound
+contained a part that passes on its own. "Is it overdue, and who signs the deferral?" is one
+breath for an engineer. The rail now falls back to judging the parts when the whole matches
+nothing, and one in-scope part is enough: a question carrying real work is not wholly out of
+subject. This is the same correction as generalising identifiers in T-52 — decide on the
+subject, not on the shape of the sentence.
+
+The gate did not widen. A compound with no in-scope part is still refused, and so is every
+original probe and the other-manufacturer cases. 8 templates across 10 tails stay at 80/80.
+Only the refusal path pays for the extra comparisons, and `matched_part` records which
+clause rescued the question, because a rescue whose reason is invisible is as undebuggable
+as a refusal.
+
+**An expectation must assert what has to be true, not how the system should have got there.**
+`par-three-aircraft-three-reasons` required the answer to name TS-IMI's model. It is an
+A320-214, a model AD 2015-0084 never lists, *and* MSN 4600 is outside the 0001-0123 range —
+the applicability is a conjunction, so failing either is sufficient. The agent cited the
+serial, which is sound, and the annotation marked a correct answer wrong. `answer_contains_any`
+was built in T-53 for exactly this and then not used here. That is three times in this phase
+the same mistake has appeared in a new costume, after `tools_in_order` in T-52 and the
+forbidden-neighbour exclusion in T-54, which is often enough to state the rule plainly.
+
+**`tools_expected` names tools, not calls.** Three aircraft compared against one directive is
+two tools and four calls, so a criterion requiring a query to fit the step cap could not be
+checked. `tool_calls_expected` now records the count, and the validator refuses a query
+needing more calls than the cap leaves room for, or a count too small to reach the tools it
+names. Such a query is unanswerable by construction however good the system is.
+
+**Both runs pass.** The three-aircraft query took four calls and finished at step 4, giving
+each aeroplane its own ground rather than one stretched across all three. The policy query
+ran two independent searches, one per topic, stayed out of the directive corpus as the
+forbidden list requires, and volunteered the three-working-day notification, the immediate
+withdrawal from service and the 24-month component rule — each checked against §5.1, §5.2,
+§5.3 and §9.3 and each verbatim. It also connected §5.1(d) to §5.3 to establish that the
+case *is* a compliance breach before answering how fast to escalate, which is the chain the
+manual encodes and more than the annotation asked for.
+
+**State:** 53 annotations, 0 problems. 477 tests, plus 48 slow.
+
+
 ## Phase 6 — Model selection
 
 | ID | Task | Size | Depends on | Status |
@@ -1301,10 +1360,10 @@ model rather than asserted, a trace of everything it did, an input rail refusing
 out of subject before anything runs, and an output rail checking the answer against the run
 that produced it.
 
-**Phase 5 has started.** T-50 through T-54 are done: the annotation format, a validator
+**Phase 5 has started.** T-50 through T-55 are done: the annotation format, a validator
 that checks every expectation against the real index and fleet rather than only against
-itself, 16 one-tool queries, 12 sequential composites, 6 no-answer and 6 exact-reference
-queries. 47 annotations, 0 problems.
+itself, 16 one-tool queries, 12 sequential composites, 6 no-answer, 6 exact-reference and
+6 parallel composite queries. 53 annotations, 0 problems.
 
 T-52 confirmed that the research is the work, not the YAML. Its stated premise — queries
 built on the exemption-only bulletins — turned out to be unbuildable, because none of those
