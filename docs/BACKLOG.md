@@ -961,8 +961,8 @@ run in parallel with corpus collection while Phase 1 is blocked.
 
 | ID | Task | Size | Depends on | Status |
 |----|------|------|------------|--------|
-| T-50 | Annotation format: type, expected answer, expected sources, expected tool sequence, numeric tolerance | S | — | todo |
-| T-51 | 16 one-tool queries | M | T-15, T-10 | todo |
+| T-50 | Annotation format: type, expected answer, expected sources, expected tool sequence, numeric tolerance | S | — | done |
+| T-51 | 16 one-tool queries | M | T-15, T-10 | done |
 | T-52 | 10 sequential composite queries — built on **exemption-only SBs** (shortlist ranks 1–13); applicability comes from the AD text | M | T-15, T-11 | todo |
 | T-53 | 6 no-answer queries — non-applicable AD, aircraft not in fleet, plus **1–2 gap SBs** from `sb_gaps.csv` ("what does SB X require?" → the corpus does not say) | S | T-15, T-11 | todo |
 | T-54 | 6 exact-reference queries — **described SBs** (shortlist ranks 14–25), the A320 near-identical pairs (`A320-57-1186`/`1187`, `A320-25-1557`/`25A1555`), and AD revisions R1 vs R2. **From T-23b:** an SB has no chunk of its own in this corpus, so "what does SB X require?" must be scored as a no-answer naming the ADs that reference it, not as a retrieval failure | S | T-11 | todo |
@@ -974,6 +974,46 @@ If time allows, the small types (4–6 queries) get paraphrase duplicates rather
 scenarios — see the known-limit note in the design doc.
 
 ---
+
+### T-50 / T-51 findings
+
+**The format and its first instances belong in one commit.** A format with no instance is
+unproven. Writing the 16 queries is what exposed the flaw below; had T-50 gone in alone it
+would have shipped a validator that fails correct annotations, and nothing would have said
+so. The backlog's sizes were backwards: the format cost more than the queries, which are
+200 lines of YAML.
+
+**An expectation checked only for being well-formed is not checked.** The validator started
+by confirming that every cited AD number and policy clause resolves against the real index
+and that every tail is in the fleet. That catches a typo and a stale reference, but it
+cannot catch a confident wrong answer — an annotation can name a real clause and still
+claim the clause says something it does not. So expectations are now checked against the
+clause's own text. It immediately caught `mod 21780` where AD 2015-0084 reads
+`modification (mod) 21780`.
+
+**But not every expected string is quoted, and the first version of that check failed two
+correct annotations.** `overdue` is a conclusion `compute_compliance` reaches, not words in
+AD 2011-0229; the number of a superseding directive appears in *that* directive, never in
+the one it replaced. Checking those against the source is a wrong validator, which is the
+same fault as a wrong expectation pointed the other way. Hence two fields: `quotes` is
+asserted verbatim and checked, `answer_contains` may be derived and is not.
+
+**Numbers go in `numerics`, not `answer_contains`.** A model may write `41,280` or `41280`
+or `41 280` and be equally right. A string match would fail two of the three, so the test
+would be measuring formatting. `Numeric` carries a value, a unit and a tolerance.
+
+**An annotation with no stated reason is rejected.** `why` is required because a test whose
+point has been forgotten gets deleted the first time it fails, and the behaviour it was
+guarding goes with it.
+
+**`tools_in_order` is validated but not yet consumed.** Nothing scores a run against it:
+that is T-70's job. The format is complete; its enforcement against live runs arrives with
+the runner.
+
+**State:** 23 annotations, 0 problems — 17 one-tool, 2 sequential-composite, 2 no-answer,
+1 exact-reference, 1 out-of-scope. Every value was read from the index or `fleet.json`
+rather than written from memory.
+
 
 ## Phase 6 — Model selection
 
@@ -1055,13 +1095,19 @@ Phase 2 is complete except T-22b (incremental rebuild, partly built by
 `--refresh-metadata`) and T-26 (the benchmark, which waits on T-54's test set). Phase 3 is
 complete: all four tools, their errors and their descriptions.
 
-**Phase 4 has started.** T-40 is done — the agent answers real questions end to end,
-chaining up to four tools, against Gemini for development with the provider kept as a
-setting so Phase 6 can still gate local models. T-41 is done too: one prompt, with its guidance verified against a real
-model rather than asserted. T-44 is done as well. **Phase 4 is complete.** The agent answers real questions end to end, with a system
-prompt whose guidance is verified against a live model, a trace of everything it did, an
-input rail refusing what is out of subject before anything runs, and an output rail
-checking the answer against the run that produced it. T-23b now
+**Phase 4 is complete.** The agent answers real questions end to end, chaining up to four
+tools, against Gemini for development with the provider kept as a setting so Phase 6 can
+still gate local models. It has a system prompt whose guidance is verified against a live
+model rather than asserted, a trace of everything it did, an input rail refusing what is
+out of subject before anything runs, and an output rail checking the answer against the run
+that produced it.
+
+**Phase 5 has started.** T-50 and T-51 are done: the annotation format, a validator that
+checks every expectation against the real index and fleet rather than only against itself,
+and the first 16 one-tool queries. 23 annotations, 0 problems. The remaining five tasks are
+not all the same shape — T-52 and T-54 need real digging through the SB shortlist to find
+cases where applicability genuinely turns on embodiment, and that research is the work; the
+YAML is the easy part. T-23b now
 is re-scoped: the cross-encoder turned out to promote identifier matches rather than bury
 them, so the pin is insurance and the pool width did most of the work the injection was
 meant to do. See the T-24b findings.
