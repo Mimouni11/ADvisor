@@ -100,6 +100,14 @@ class Annotation:
     tools_forbidden: list[str] = field(default_factory=list)
     tools_in_order: bool = False
 
+    # How many tool calls a correct run makes. `tools_expected` names the
+    # distinct tools, which is not the same thing: three aircraft compared
+    # against one directive is two tools and four calls. A query needing more
+    # calls than the step cap allows is unanswerable by construction, and that
+    # is worth catching when it is written rather than when it fails. 0 means
+    # not stated.
+    tool_calls_expected: int = 0
+
     numerics: list[Numeric] = field(default_factory=list)
 
     # A no-answer or out-of-scope query: refusing is the correct outcome, and

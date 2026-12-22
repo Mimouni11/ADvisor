@@ -417,3 +417,40 @@ def test_an_unrelated_directive_is_still_refused_in_a_question():
     problems = validate([annotation], corpus)
     assert any("2017-0099 is not in the corpus" in p.detail
                for p in problems), problems
+
+
+def test_a_query_that_cannot_fit_the_step_cap_is_refused():
+    """A correct run needs a turn to answer in. Six calls under a six-step cap
+    leaves none, so the query is unanswerable however good the system is."""
+    corpus = Corpus(tail_numbers={"TS-IMA"})
+    annotation = Annotation(
+        id="q1", question="Compare every aircraft", type="parallel-composite",
+        why="a reason", tools_expected=["get_aircraft"],
+        tool_calls_expected=11)
+
+    problems = validate([annotation], corpus)
+    assert any("will not fit the step cap" in p.detail
+               for p in problems), problems
+
+
+def test_the_call_count_must_cover_the_tools_named():
+    """Three different tools cannot be reached in two calls."""
+    corpus = Corpus()
+    annotation = Annotation(
+        id="q2", question="A question", type="parallel-composite",
+        why="a reason",
+        tools_expected=["search_directives", "get_aircraft", "search_policy"],
+        tool_calls_expected=2)
+
+    problems = validate([annotation], corpus)
+    assert any("cannot cover" in p.detail for p in problems), problems
+
+
+def test_an_unstated_call_count_is_not_checked():
+    """0 means not stated, and most queries do not need to state it."""
+    corpus = Corpus()
+    annotation = Annotation(
+        id="q3", question="A question", type="one-tool", why="a reason",
+        tools_expected=["search_policy"])
+
+    assert validate([annotation], corpus) == []
