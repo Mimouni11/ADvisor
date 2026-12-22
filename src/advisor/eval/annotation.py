@@ -129,7 +129,18 @@ def load_file(path: Path) -> list[Annotation]:
     import yaml  # noqa: PLC0415
 
     data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-    rows = data.get("queries", data if isinstance(data, list) else [])
+    if isinstance(data, list):
+        rows = data
+    elif "queries" in data:
+        rows = data["queries"] or []   # `queries:` with nothing under it
+    else:
+        # Not "no queries": a file we cannot read. Returning [] here makes a
+        # whole file of tests invisible, which is the same silent-skip failure
+        # that duplicate ids are refused for. Writing `annotations:` instead of
+        # `queries:` cost a debugging round before this check existed.
+        raise ValueError(
+            f"{path}: no 'queries' key; top-level keys are "
+            f"{sorted(data) or 'none'}")
 
     annotations = []
     for row in rows:

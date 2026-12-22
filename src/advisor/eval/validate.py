@@ -32,6 +32,11 @@ AD_REFERENCE = re.compile(r"\b(\d{4}-\d{4}(?:R\d+)?(?:-E|-CN)?)\b")
 POLICY_REFERENCE = re.compile(r"MPM-AD\s*§?\s*([\d.]+)")
 TAIL_NUMBER = re.compile(r"\b(TS-[A-Z]{3})\b")
 
+# Tools whose arguments come straight from the question, so calling them in
+# either order reaches the same place. compute_compliance is deliberately not
+# here: it consumes what the other two return.
+SELF_CONTAINED_LOOKUPS = {"get_aircraft", "search_directives", "search_policy"}
+
 KNOWN_TOOLS = {"search_directives", "search_policy", "get_aircraft",
                "compute_compliance"}
 
@@ -135,6 +140,24 @@ def _validate_one(a: Annotation, corpus: Corpus) -> list[Problem]:
 
     if a.tools_in_order and len(a.tools_expected) < 2:
         wrong("tools_in_order", "order matters only with two or more tools")
+
+    # Order can only be required when a later call's arguments come from an
+    # earlier call's answer. A question that names both the directive and the
+    # aircraft supplies both lookups' arguments itself, so either sequence is
+    # correct, and asserting an order there fails a working system — ten
+    # queries carried that mistake.
+    #
+    # Only when *every* expected tool is such a lookup, though. A tool that
+    # derives from the others, as compute_compliance derives a due point from
+    # the registry's counters and the directive's interval, must come after
+    # them whatever the question names; the first version of this check wrongly
+    # flagged exactly that case.
+    if a.tools_in_order and set(a.tools_expected) <= SELF_CONTAINED_LOOKUPS \
+            and AD_REFERENCE.search(a.question) \
+            and TAIL_NUMBER.search(a.question):
+        wrong("tools_in_order",
+              "the question names both the directive and the aircraft, so "
+              "neither lookup needs the other's result and the order is free")
 
     # Everything the annotation names must exist. A directive that is not in
     # the corpus cannot be cited, so the test could never pass.

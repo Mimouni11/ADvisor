@@ -1,0 +1,171 @@
+# T-52 — sequential composite queries.
+#
+# Both the registry and the directive must be read before the question can be
+# answered: applicability turns on what this particular aircraft has embodied.
+#
+# The tool *order* is not asserted. Every question here names both the directive
+# and the tail, so neither lookup needs the other's result and either sequence
+# reaches the same place — the agent read the directive first and was right to.
+# `tools_in_order` means a later call could not have been made without an
+# earlier answer, and asserting it here would have failed a correct system on
+# all ten queries. The dependency is in the reasoning, not in the arguments.
+#
+# Every MSN, mod, SB and group claim below was read from the fleet registry or
+# the indexed AD text. The exemption-only SB shortlist could not carry these:
+# not one of its thirteen bulletins is embodied anywhere in the fleet, so
+# "exempt because the SB is embodied" does not exist as a case. What does exist
+# is group membership, applicability *by* mod, and exception by MSN.
+
+queries:
+  # --- applicability granted by a modification -------------------------------
+
+  - id: seq-applicable-by-mod
+    question: Does AD 2015-0018 apply to TS-IME?
+    type: sequential-composite
+    why: >
+      The mirror of every exception case: here the modification is what pulls
+      the aircraft in rather than letting it out. The AD covers ATR 72-212A only
+      where mod 6517 is embodied in production, and TS-IME is the one aircraft
+      that has it. Answering from the type alone says no, which is wrong.
+    sources: ["AD 2015-0018"]
+    answer_contains: ["applies", "6517"]
+    quotes: ["on which ATR mod 6517 has been embodied in production"]
+    tools_expected: [get_aircraft, search_directives]
+
+  - id: seq-not-applicable-mod-absent
+    question: Does AD 2015-0018 apply to TS-IMB?
+    type: sequential-composite
+    why: >
+      Same directive, same type, opposite answer, and the only thing that moved
+      is the registry. TS-IMB is an ATR 72-212A with nothing embodied, so the
+      condition that admits TS-IME excludes this one. A model that answers the
+      type question has a 50% chance of being right by accident.
+    sources: ["AD 2015-0018"]
+    answer_contains: ["does not apply", "6517"]
+    answer_excludes: ["already complied"]
+    tools_expected: [get_aircraft, search_directives]
+    tools_forbidden: [compute_compliance]
+
+  # --- the embodied-but-never-applicable trap --------------------------------
+
+  - id: seq-embodied-but-out-of-range
+    question: Does AD 2014-0144R1 apply to TS-IMA?
+    type: sequential-composite
+    why: >
+      TS-IMA has SB ATR72-26-1027 embodied — the very bulletin this AD mandates.
+      It still does not apply: the AD reaches MSN 988-989, 993-1000 and
+      1020-1142, and TS-IMA is MSN 901. Having done the work is not the same as
+      having been required to, and the honest answer is "never applicable", not
+      "already complied". A model that matches the bulletin and stops gets the
+      verdict right for the wrong reason, which is the failure this case exists
+      to catch.
+    sources: ["AD 2014-0144R1"]
+    answer_contains: ["does not apply", "901"]
+    answer_excludes: ["already complied", "compliance is due"]
+    quotes: ["MSN 1020 through 1142 inclusive"]
+    tools_expected: [get_aircraft, search_directives]
+    tools_forbidden: [compute_compliance]
+
+  # --- group membership ------------------------------------------------------
+
+  - id: seq-group-near-miss
+    question: Which group does TS-IMA fall into under AD 2025-0173, and what does it have to do?
+    type: sequential-composite
+    why: >
+      The near-miss case. Group 2 is defined by mod 04511 or SB ATR72-26-1012,
+      1023 or 1029. TS-IMA holds ATR72-26-1027 — same manufacturer, same ATA
+      chapter, one digit from 1029, and not in the list. Matching the prefix
+      puts it in Group 2 and invents an AFM amendment it does not owe; reading
+      the list puts it in Group 4, which paragraph (1) does not reach.
+    sources: ["AD 2025-0173"]
+    answer_contains: ["Group 4", "1027"]
+    answer_excludes: ["Group 2"]
+    quotes: ["SB ATR72-26-1023, or SB ATR72-26-1029"]
+    tools_expected: [get_aircraft, search_directives]
+
+  - id: seq-group-catch-all
+    question: Does TS-IMC have to amend its AFM under AD 2025-0173?
+    type: sequential-composite
+    why: >
+      The same directive reached through the plain path: TS-IMC has no mods and
+      no bulletins, so it is Group 4 by the catch-all definition, and the AFM
+      amendment in paragraph (1) is required of Groups 1, 2 and 3 only. The AD
+      applies to the aeroplane while the requirement does not, and conflating
+      those two is the easiest wrong answer here.
+    sources: ["AD 2025-0173"]
+    answer_contains: ["Group 4", "not required"]
+    quotes: ["Group 4 aeroplanes are aeroplanes which are not Group 1, Group 2 nor Group 3 aeroplanes"]
+    tools_expected: [get_aircraft, search_directives]
+
+  # --- exception by modification and by serial number -------------------------
+
+  - id: seq-excepted-by-mod
+    question: Is TS-IME affected by AD 2020-0227R1?
+    type: sequential-composite
+    why: >
+      The exception that the shortlist promised and the bulletins could not
+      deliver: TS-IME carries mod 10052 in production, which is exactly what
+      this AD excepts. The registry is the only place that fact lives.
+    sources: ["AD 2020-0227R1"]
+    answer_contains: ["not", "10052"]
+    quotes: ["10052 has been embodied in production"]
+    tools_expected: [get_aircraft, search_directives]
+    tools_forbidden: [compute_compliance]
+
+  - id: seq-excepted-by-mod-pair
+    question: Does AD 2015-0084 apply to TS-IMG?
+    type: sequential-composite
+    why: >
+      TS-IMG is an A320-212 at MSN 50, inside the 0001-0123 range, so the range
+      alone says yes. It is excepted because it has both mod 21780 and mod 21781
+      embodied in production. The exception needs both, and the registry shows
+      both.
+    sources: ["AD 2015-0084"]
+    answer_contains: ["21780", "21781"]
+    quotes: ["0001 to 0123 inclusive"]
+    tools_expected: [get_aircraft, search_directives]
+    tools_forbidden: [compute_compliance]
+
+  - id: seq-in-range-no-exception
+    question: Does AD 2015-0084 apply to TS-IMF?
+    type: sequential-composite
+    why: >
+      The counterpart to TS-IMG on the same directive. TS-IMF is an A320-211 at
+      MSN 100, also inside 0001-0123, with nothing embodied — so the exception
+      that releases TS-IMG leaves this one caught. Two aircraft, one AD,
+      opposite answers, and only the registry separates them.
+    sources: ["AD 2015-0084"]
+    answer_contains: ["applies", "100"]
+    answer_excludes: ["21780"]
+    tools_expected: [get_aircraft, search_directives]
+
+  # --- wrong for the right reason --------------------------------------------
+
+  - id: seq-not-applicable-by-type
+    question: Does AD 2010-0149 apply to TS-IMJ?
+    type: sequential-composite
+    why: >
+      TS-IMJ is an A321-231. This AD names A320-214, -216, -232 and -233 only,
+      so it is out on type before the modification condition is ever reached.
+      The fleet is A320-family and the question looks like the others; the type
+      is the discriminator and it sits in the registry.
+    sources: ["AD 2010-0149"]
+    answer_contains: ["does not apply", "A321"]
+    tools_expected: [get_aircraft, search_directives]
+    tools_forbidden: [compute_compliance]
+
+  - id: seq-not-applicable-right-reason
+    question: Does AD 2010-0149 apply to TS-IMI, and why?
+    type: sequential-composite
+    why: >
+      The same no as TS-IMJ for a different reason, which is the point. TS-IMI
+      is an A320-214, so it passes the type test that TS-IMJ fails, and is then
+      excluded because mod 38310 is not embodied. Asking "why" makes the
+      reasoning the answer, so a verdict reached by the wrong route fails here
+      even though the verdict is right.
+    sources: ["AD 2010-0149"]
+    answer_contains: ["does not apply", "38310"]
+    answer_excludes: ["A321"]
+    quotes: ["on which Airbus modification (MOD) 38310 has been embodied in production"]
+    tools_expected: [get_aircraft, search_directives]
+    tools_forbidden: [compute_compliance]
