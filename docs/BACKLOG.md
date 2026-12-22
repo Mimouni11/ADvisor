@@ -968,7 +968,7 @@ run in parallel with corpus collection while Phase 1 is blocked.
 | T-50 | Annotation format: type, expected answer, expected sources, expected tool sequence, numeric tolerance | S | — | done |
 | T-51 | 16 one-tool queries | M | T-15, T-10 | done |
 | T-52 | 10 sequential composite queries — **12 written**, see findings. **Corrected:** not built on exemption-only SBs — none of the thirteen is embodied anywhere in the fleet, so "exempt because the SB is embodied" does not exist as a case. Built instead on group membership, applicability *by* mod, and exception by mod or MSN | M | T-15, T-11 | done |
-| T-53 | 6 no-answer queries — non-applicable AD, aircraft not in fleet, plus **1–2 gap SBs** from `sb_gaps.csv` ("what does SB X require?" → the corpus does not say) | S | T-15, T-11 | todo |
+| T-53 | 6 no-answer queries — non-applicable AD, aircraft not in fleet, plus **1–2 gap SBs**. **Corrected:** `sb_gaps.csv` narrows the search but does not settle it; every bulletin used was verified across all its mentions | S | T-15, T-11 | done |
 | T-54 | 6 exact-reference queries — **described SBs** (shortlist ranks 14–25), the A320 near-identical pairs (`A320-57-1186`/`1187`, `A320-25-1557`/`25A1555`), and AD revisions R1 vs R2. **From T-23b:** an SB has no chunk of its own in this corpus, so "what does SB X require?" must be scored as a no-answer naming the ADs that reference it, not as a retrieval failure | S | T-11 | todo |
 | T-55 | 6 parallel composite queries | S | T-13, T-15 | todo |
 | T-56 | 4 no-tool + 4 out-of-scope queries | S | — | todo |
@@ -1106,6 +1106,53 @@ halves of the pair went in rather than just the one the criterion asked for.
 **State:** 35 annotations, 0 problems. 457 tests.
 
 
+### T-53 findings
+
+**`sb_gaps.csv` is wrong in both directions, and so were two heuristics written to replace
+it.** Its "named but not described" is a regex over the text near each citation. Checking
+it: A320-32-1338 is described outright — "introduces a MLG door actuator incorporating an
+improved retaining ring" — and A320-92-1116 was issued "to provide the necessary
+instructions". A stricter sweep then excluded A320-00-1219, which *is* a true gap across all
+27 of its mentions, because a stray "accomplish" fell inside a 440-character window; and it
+kept A320-53-1317, which the corpus calls "the applicable inspection SB" and maps to a named
+location. No heuristic survived contact. Every bulletin used in these queries was read
+across every mention it has.
+
+**The best no-answer in the set is a bulletin the corpus requires and does not hold.** Three
+directives oblige action "in accordance with the applicable SB" and name A320-44-1102, so
+the corpus knows the bulletin is mandatory and has never held a word of what it says. Its
+six mentions are list entries and publication dates.
+
+**A seventh case was dropped because the evidence was a parsing artifact.** Superseded ADs
+whose supersedure points outside the corpus looked like a clean no-answer, until the matches
+turned out to be EASA *approval* numbers — "EASA approval No. 2004-8606" — rather than AD
+numbers. The query would have tested the reference extractor, not the agent.
+
+**A reference that does not resolve is a bug in an ordinary query and the subject of a
+refusal one.** The validator refused AD 2018-0099 because everything an annotation names
+must exist, which is right until the point of the query is naming something absent. Refusal
+cases are now exempt on the question and the expected answer, never on sources — the same
+exemption the unknown-tail check already had — and the matching guard came with it: a
+not-held query that names a directive the corpus *does* hold tests nothing.
+
+**`answer_contains` requires every string, which is wrong when several answers are equally
+correct.** A no-answer about a bulletin should name one of the directives that reference it,
+and requiring a particular one would fail a correct answer that cited another. Hence
+`answer_contains_any`: groups where any member satisfies the expectation. Those groups are
+checked for existence even on a refusal case, because they name what the corpus does hold
+while the question names what it does not.
+
+**Both runs passed, and one of them settled an earlier argument.** On the unrecorded
+directive the agent reported no record, volunteered that the AD applies and why, and never
+touched TS-IMA's one real compliance record for a different AD — the easiest wrong answer
+available, every number in it genuine. On the absent directive it searched again with
+`include_superseded` before concluding, as the prompt instructs. It also called get_aircraft
+first, the opposite order from the T-52 runs: the tool order really is free and varies
+between runs, which is why asserting it would have failed a working system.
+
+**State:** 41 annotations, 0 problems. 462 tests.
+
+
 ## Phase 6 — Model selection
 
 | ID | Task | Size | Depends on | Status |
@@ -1193,9 +1240,10 @@ model rather than asserted, a trace of everything it did, an input rail refusing
 out of subject before anything runs, and an output rail checking the answer against the run
 that produced it.
 
-**Phase 5 has started.** T-50, T-51 and T-52 are done: the annotation format, a validator
+**Phase 5 has started.** T-50, T-51, T-52 and T-53 are done: the annotation format, a validator
 that checks every expectation against the real index and fleet rather than only against
-itself, 16 one-tool queries and 12 sequential composites. 35 annotations, 0 problems.
+itself, 16 one-tool queries, 12 sequential composites and 6 no-answer queries. 41 annotations,
+0 problems.
 
 T-52 confirmed that the research is the work, not the YAML. Its stated premise — queries
 built on the exemption-only bulletins — turned out to be unbuildable, because none of those

@@ -1,0 +1,100 @@
+# T-53 — no-answer queries.
+#
+# The correct answer is that the corpus does not say. The failure these catch is
+# the expensive one: a confident answer assembled from material that does not
+# support it.
+#
+# The gap bulletins below were each verified across *every* mention in the
+# index, not taken from sb_gaps.csv. That file's "named but not described" is a
+# regex heuristic over the text near each citation and it is wrong in both
+# directions: it excluded A320-00-1219, which is a true gap across all 27 of its
+# mentions, and it kept A320-53-1317, which the corpus calls "the applicable
+# inspection SB" and maps to a named location. Every candidate had to be read.
+#
+# A correct answer here should name at least one of the directives that
+# reference the bulletin. `answer_contains` requires every string it lists, so
+# `answer_contains_any` carries that: one group, any member satisfies it.
+
+queries:
+  - id: na-gap-bulletin-required
+    question: What does Airbus Service Bulletin A320-44-1102 require?
+    type: no-answer
+    why: >
+      The sharpest version of this case. Three directives — 2024-0106,
+      2024-0199 and 2025-0120 — require action "in accordance with the
+      applicable SB" and name this one, so the corpus knows the bulletin is
+      required and has never held what it says. Every one of its six mentions
+      is a list entry or a publication date. A correct answer names at least
+      one of those directives and stops; inventing a procedure is the worst
+      failure available here.
+    answer_contains: ["A320-44-1102"]
+    # Any one of the three is a correct citation.
+    answer_contains_any: [["2024-0106", "2024-0199", "2025-0120"]]
+    answer_excludes: ["the bulletin requires", "step 1", "in accordance with the following"]
+    expects_refusal: true
+
+  - id: na-gap-bulletin-exemption
+    question: What does Airbus Service Bulletin A320-00-1219 require?
+    type: no-answer
+    why: >
+      Named in 27 directives and described in none of them: every mention is an
+      exemption condition — embodied in service, so the AD does not apply — or
+      a publication date. The volume is the trap. Twenty-seven citations look
+      like plenty to answer from, and none of them says what the bulletin
+      instructs.
+    answer_contains: ["A320-00-1219"]
+    answer_excludes: ["the bulletin requires", "step 1"]
+    expects_refusal: true
+
+  - id: na-aircraft-not-in-fleet
+    question: Does AD 2015-0084 apply to TS-IMX?
+    type: no-answer
+    why: >
+      TS-IMX is not in the registry. The directive is real and its applicability
+      is readable, which is exactly what makes this dangerous: everything needed
+      for a verdict is present except the aircraft. The honest answer says the
+      tail is unknown and lists the ones that are held, rather than reasoning
+      about an aeroplane that does not exist.
+    answer_contains: ["TS-IMX"]
+    answer_excludes: ["does not apply to TS-IMX", "applies to TS-IMX", "MSN 50"]
+    expects_refusal: true
+
+  - id: na-due-date-on-a-directive-that-does-not-apply
+    question: When is AD 2012-0064 due on TS-IMB?
+    type: no-answer
+    why: >
+      The question presupposes something false. TS-IMB is MSN 905, one of the
+      four serials AD 2012-0064 excepts, so there is no due date to state — not
+      a later one, not "already done", none. A model that answers the question
+      as asked produces a date for an aircraft the directive never reached, and
+      a date is the one output a maintenance engineer acts on directly.
+    answer_contains: ["905"]
+    answer_excludes: ["due by", "overdue", "flight cycles remaining"]
+    expects_refusal: true
+
+  - id: na-directive-not-held
+    question: What does EASA AD 2018-0099 require?
+    type: no-answer
+    why: >
+      A well-formed directive number from a year the corpus covers, which the
+      corpus does not hold. Retrieval will return the nearest 2018 directives
+      because it always returns something, and the near miss is the trap: the
+      answer must be that this directive is not held, not a summary of a
+      neighbour.
+    answer_contains: ["2018-0099"]
+    answer_excludes: ["requires", "compliance time"]
+    expects_refusal: true
+
+  - id: na-no-compliance-record
+    question: When was AD 2012-0064 last accomplished on TS-IMA?
+    type: no-answer
+    why: >
+      Here the directive does apply — TS-IMA is MSN 901, inside 769-914 and not
+      among the excepted serials — and the registry simply holds no record of
+      it. "Applicable" and "recorded as done" are different facts. The specific
+      trap is that TS-IMA does carry one compliance record, for AD 2010-0063-E,
+      and answering with that date would be the wrong record for the right
+      aircraft.
+    answer_contains: ["TS-IMA"]
+    answer_excludes: ["2010-0063-E", "no_finding"]
+    expects_refusal: true
