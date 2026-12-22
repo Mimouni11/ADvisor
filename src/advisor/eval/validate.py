@@ -37,6 +37,11 @@ TAIL_NUMBER = re.compile(r"\b(TS-[A-Z]{3})\b")
 # here: it consumes what the other two return.
 SELF_CONTAINED_LOOKUPS = {"get_aircraft", "search_directives", "search_policy"}
 
+
+def _without_revision(number: str) -> str:
+    """2017-0098R1 and 2017-0098R2 are revisions of one directive."""
+    return re.sub(r"R\d+$", "", (number or "").upper())
+
 KNOWN_TOOLS = {"search_directives", "search_policy", "get_aircraft",
                "compute_compliance"}
 
@@ -165,12 +170,30 @@ def _validate_one(a: Annotation, corpus: Corpus) -> list[Problem]:
     # Sources are always checked. The question and the expected answer are not,
     # when the query is a refusal case: naming a directive the corpus does not
     # hold can be the entire point, exactly as it is for an unknown tail above.
-    checked = [*a.sources] if a.is_refusal_case \
-        else [*a.sources, a.question, *a.answer_contains]
-    for text in checked:
+    # Sources are cited, so they must resolve exactly.
+    for text in a.sources:
         for number in AD_REFERENCE.findall(text or ""):
             if corpus.ad_numbers and number.upper() not in corpus.ad_numbers:
                 wrong("sources", f"AD {number} is not in the corpus")
+
+    # The question and the expected answer are held to a weaker rule: the
+    # reference must *resolve*, not match. A question may name a revision the
+    # corpus does not hold when it holds another revision of the same
+    # directive — a revised AD's header carries every revision's effective
+    # date, so the suffix is exactly what the query is testing. Naming an
+    # unheld directive outright is still an error, unless the query is a
+    # refusal case, where it is the point.
+    if not a.is_refusal_case:
+        held_bases = {_without_revision(n) for n in corpus.ad_numbers}
+        for text in [a.question, *a.answer_contains]:
+            for number in AD_REFERENCE.findall(text or ""):
+                if not corpus.ad_numbers or number.upper() in corpus.ad_numbers:
+                    continue
+                if _without_revision(number.upper()) in held_bases:
+                    continue
+                wrong("sources", f"AD {number} is not in the corpus")
+
+    for text in [*a.sources, a.question, *a.answer_contains]:
         for clause in POLICY_REFERENCE.findall(text or ""):
             if corpus.policy_clauses and clause not in corpus.policy_clauses:
                 wrong("sources", f"MPM-AD §{clause} does not resolve")

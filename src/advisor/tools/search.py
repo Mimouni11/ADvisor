@@ -121,6 +121,24 @@ def _run(tool: str, retriever, query: str, description: str,
 
     answer = ToolResult(tool=tool, data=[_present(r) for r in results])
     answer.notes = [r.label for r in results if r.label]
+
+    # Asked for one revision and handed another, the caller must be told.
+    # The filter matches on the base number so that naming a directive without
+    # its revision marker finds it; saying nothing about the substitution would
+    # trade a false negative for a silent one, and the revision is exactly what
+    # a question about an effective date turns on.
+    asked = (kwargs.get("filters") or {}).get("ad_number")
+    if asked:
+        from advisor.retrieval import revision_substituted  # noqa: PLC0415
+
+        instead = revision_substituted(
+            str(asked), [r.ad_number for r in results])
+        if instead:
+            answer.notes.insert(
+                0, f"The corpus holds {instead}, not {asked}. These passages "
+                   f"are from {instead}; say so when answering, and note that "
+                   f"a revised directive's header carries the effective date "
+                   f"of each revision.")
     return answer
 
 
@@ -174,9 +192,54 @@ def search_directives(query: str = "", aircraft_type: str | None = None,
     if ad_number and not (query or "").strip():
         query = "applicability required actions compliance"
 
-    return _run(DIRECTIVES, retriever, query, SEARCH_DIRECTIVES_DESCRIPTION, k,
-                aircraft_type=aircraft_type, target=target, filters=filters,
-                include_superseded=include_superseded)
+    answer = _run(DIRECTIVES, retriever, query, SEARCH_DIRECTIVES_DESCRIPTION, k,
+                  aircraft_type=aircraft_type, target=target, filters=filters,
+                  include_superseded=include_superseded)
+
+    if ad_number:
+        answer = _with_header_when_revision_differs(
+            answer, ad_number, k, retriever, aircraft_type, target,
+            include_superseded)
+    return answer
+
+
+def _with_header_when_revision_differs(answer, ad_number: str, k: int,
+                                       retriever, aircraft_type, target,
+                                       include_superseded):
+    """Make sure the header is present when another revision came back.
+
+    A revised directive's header is the only chunk carrying the effective date
+    of *each* revision, so it is the answer to any question about the revision
+    asked for. The default query for a bare AD number targets applicability and
+    required actions, and the header does not rank in it — asked for R1, the
+    agent received five passages from R2 without the header and reported R2's
+    own effective date, which is true and not what was asked.
+
+    Widening the default query instead would cost applicability its place in
+    the results, which matters more for the commoner question. So the header is
+    fetched only in the case that needs it.
+    """
+    from advisor.retrieval import revision_substituted  # noqa: PLC0415
+
+    rows = answer.data or []
+    if not rows or not isinstance(rows[0], dict):
+        return answer
+    if not revision_substituted(str(ad_number),
+                                [r.get("ad_number", "") for r in rows]):
+        return answer
+    if any((r.get("section") or "") == "Header" for r in rows):
+        return answer
+
+    header = _run(DIRECTIVES, retriever, "effective date revision issued",
+                  SEARCH_DIRECTIVES_DESCRIPTION, k,
+                  aircraft_type=aircraft_type, target=target,
+                  filters={"ad_number": ad_number},
+                  include_superseded=include_superseded)
+    for row in (header.data or []):
+        if isinstance(row, dict) and (row.get("section") or "") == "Header":
+            answer.data = [row, *rows][:k]
+            break
+    return answer
 
 
 def search_policy(query: str, k: int = DEFAULT_RESULTS,

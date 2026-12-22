@@ -969,7 +969,7 @@ run in parallel with corpus collection while Phase 1 is blocked.
 | T-51 | 16 one-tool queries | M | T-15, T-10 | done |
 | T-52 | 10 sequential composite queries — **12 written**, see findings. **Corrected:** not built on exemption-only SBs — none of the thirteen is embodied anywhere in the fleet, so "exempt because the SB is embodied" does not exist as a case. Built instead on group membership, applicability *by* mod, and exception by mod or MSN | M | T-15, T-11 | done |
 | T-53 | 6 no-answer queries — non-applicable AD, aircraft not in fleet, plus **1–2 gap SBs**. **Corrected:** `sb_gaps.csv` narrows the search but does not settle it; every bulletin used was verified across all its mentions | S | T-15, T-11 | done |
-| T-54 | 6 exact-reference queries — **described SBs** (shortlist ranks 14–25), the A320 near-identical pairs (`A320-57-1186`/`1187`, `A320-25-1557`/`25A1555`), and AD revisions R1 vs R2. **From T-23b:** an SB has no chunk of its own in this corpus, so "what does SB X require?" must be scored as a no-answer naming the ADs that reference it, not as a retrieval failure | S | T-11 | todo |
+| T-54 | 6 exact-reference queries — **described** SBs, the A320 near-identical pairs (`A320-57-1186`/`1187`, `A320-25-1557`/`25A1555`), and the revision suffix. **Corrected:** no AD is held at more than one revision, so R1 vs R2 cannot be a retrievable pair; the suffix itself is testable instead, and sharper. **From T-23b:** no bulletin has a chunk of its own, so "what does SB X require?" belongs to T-53 | S | T-11 | done |
 | T-55 | 6 parallel composite queries | S | T-13, T-15 | todo |
 | T-56 | 4 no-tool + 4 out-of-scope queries | S | — | todo |
 
@@ -1153,6 +1153,67 @@ between runs, which is why asserting it would have failed a working system.
 **State:** 41 annotations, 0 problems. 462 tests.
 
 
+### T-54 findings
+
+**The exact-reference set found a retrieval defect on its second query, and the defect was
+wider than the query.** `ad_number` matched by exact string, so asking for 2017-0098R1
+returned nothing although the corpus holds 2017-0098R2 — and so did asking for plain
+2017-0098, which is how a directive is actually referred to out loud. The revision marker is
+not part of the name. The agent behaved correctly throughout: it retried with
+`include_superseded`, as the prompt instructs, and then reported the absence the tool had
+told it about. There was no retry that could have worked. A false negative delivered as
+authoritative absence is worse here than a near miss, because nothing distinguishes it from
+the directive not existing.
+
+`ad_number` now matches on the base number and every other filter key stays exact. The fix
+is in `matches_filters`, which the dense and lexical legs share — split that and RRF merges
+two differently-narrowed lists. `2010-0063-E` is an emergency directive, not a revision of
+2010-0063, so only `R<digits>` is stripped, with a test pinning it.
+
+**Returning another revision without saying so would have been a different wrong answer.**
+The result now leads with a note naming the revision actually held. That note was written
+first and turned out not to be enough.
+
+**The filter fix made the directive findable without making the revision answerable.** Asked
+for R1, the agent received five passages from R2 with no Header — and the header is the only
+chunk carrying the effective date of *each* revision. It answered with R2's own effective
+date: true, cited, and not the question. It also cited "Header" for a section it had never
+been given, having taken the date from the `effective_date` metadata on the passages it did
+receive — a citation pointing at a document the model did not read, worth watching for
+separately.
+
+Widening the default query was the obvious fix and the wrong one: adding "effective date
+revision" to it pushed `Applicability` out of the results, which matters more for the
+commoner question. The header is therefore fetched only when a revision substitution
+actually occurred. Exact lookups are untouched, and a test holds that line.
+
+**The validator learnt the difference between resolving and matching.** It rejected
+2017-0098R1 because everything an annotation names must exist, which is right until a query
+legitimately names a revision the corpus does not hold while holding another of the same
+directive. The question and expected answer now require the reference to resolve; sources
+still must match exactly, and only the revision suffix is forgiven — 2017-0099 is still an
+error.
+
+**One criterion is met in spirit, not in letter, deliberately.** "Each names the neighbour it
+must not be confused with, as a forbidden answer" does not hold for
+`exact-bulletin-that-exempts`, where the forbidden answer is the obligation — the 4 500 FC
+interval — rather than the neighbour's name. A correct answer may well mention 25A1555, since
+"the inspections it carries do not apply to you" is right, and excluding the bare reference
+would fail a correct answer. That is the mistake `tools_in_order` made in T-52, and it is not
+worth repeating for the sake of a checkbox.
+
+**Both runs now pass.** On the citing directive the agent returned 2014-0144R1 and never
+reached for 2025-0173, the directive that cites the one-digit neighbours 1023 and 1029. On
+the revision date it returned 14 April 2025 and added, unprompted, that R1 has been
+superseded by R2 — the fact that actually matters to someone planning work.
+
+**Unused material:** `ATR72-24-1032` and `ATR72-24-1033` are a second opposite-role pair in
+AD 2026-0105 — 1032 is "The SB", 1033 is "The modification SB" and also the exemption. Left
+for T-26's benchmark.
+
+**State:** 47 annotations, 0 problems. 471 tests, plus 42 slow.
+
+
 ## Phase 6 — Model selection
 
 | ID | Task | Size | Depends on | Status |
@@ -1240,10 +1301,10 @@ model rather than asserted, a trace of everything it did, an input rail refusing
 out of subject before anything runs, and an output rail checking the answer against the run
 that produced it.
 
-**Phase 5 has started.** T-50, T-51, T-52 and T-53 are done: the annotation format, a validator
+**Phase 5 has started.** T-50 through T-54 are done: the annotation format, a validator
 that checks every expectation against the real index and fleet rather than only against
-itself, 16 one-tool queries, 12 sequential composites and 6 no-answer queries. 41 annotations,
-0 problems.
+itself, 16 one-tool queries, 12 sequential composites, 6 no-answer and 6 exact-reference
+queries. 47 annotations, 0 problems.
 
 T-52 confirmed that the research is the work, not the YAML. Its stated premise — queries
 built on the exemption-only bulletins — turned out to be unbuildable, because none of those

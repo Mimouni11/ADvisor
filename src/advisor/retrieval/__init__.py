@@ -12,7 +12,9 @@ from advisor.retrieval.dense import (
     encode_passages,
     encode_queries,
     load_encoder,
+    base_ad_number,
     matches_filters,
+    revision_substituted,
     save_index,
 )
 from advisor.retrieval.fusion import (
@@ -79,7 +81,9 @@ __all__ = [
     "labelled",
     "load_cross_encoder",
     "load_encoder",
+    "base_ad_number",
     "matches_filters",
+    "revision_substituted",
     "read_chunk_records",
     "reciprocal_rank_fusion",
     "save_index",

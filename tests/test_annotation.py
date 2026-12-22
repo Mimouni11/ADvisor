@@ -370,3 +370,50 @@ def test_a_group_of_one_is_refused():
 
     problems = validate([annotation], corpus)
     assert any("just answer_contains" in p.detail for p in problems), problems
+
+
+def test_a_question_may_name_another_revision_of_a_held_directive():
+    """A revised AD's header carries every revision's effective date, so asking
+    about R1 when the corpus holds R2 is answerable — and the suffix is exactly
+    what such a query tests."""
+    corpus = Corpus(ad_numbers={"2017-0098R2"})
+    annotation = Annotation(
+        id="q1",
+        question="What is the effective date of EASA AD 2017-0098R1?",
+        type="exact-reference",
+        why="a reason",
+        sources=["AD 2017-0098R2"],
+    )
+
+    assert validate([annotation], corpus) == []
+
+
+def test_a_source_must_still_resolve_exactly():
+    """Leniency is for the question, not for what the answer rests on."""
+    corpus = Corpus(ad_numbers={"2017-0098R2"})
+    annotation = Annotation(
+        id="q2",
+        question="What is the effective date of EASA AD 2017-0098R1?",
+        type="exact-reference",
+        why="a reason",
+        sources=["AD 2017-0098R1"],
+    )
+
+    problems = validate([annotation], corpus)
+    assert any("2017-0098R1 is not in the corpus" in p.detail
+               for p in problems), problems
+
+
+def test_an_unrelated_directive_is_still_refused_in_a_question():
+    """Only the revision suffix is forgiven, never a different number."""
+    corpus = Corpus(ad_numbers={"2017-0098R2"})
+    annotation = Annotation(
+        id="q3",
+        question="What is the effective date of EASA AD 2017-0099?",
+        type="exact-reference",
+        why="a reason",
+    )
+
+    problems = validate([annotation], corpus)
+    assert any("2017-0099 is not in the corpus" in p.detail
+               for p in problems), problems
