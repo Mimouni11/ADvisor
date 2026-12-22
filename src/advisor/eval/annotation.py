@@ -114,6 +114,16 @@ class Annotation:
     # an answer with content is the failure.
     expects_refusal: bool = False
 
+    # The output rail will mark this answer uncited, and should.
+    #
+    # A no-tool answer rests on nothing the tools returned, so the rail flags it
+    # as "the model talking" — which is true and worth saying. The rail cannot
+    # tell an answer that needed no evidence from one that should have had it,
+    # and warning on general knowledge is the safer of those two errors. Without
+    # this field a runner counting output violations fails all four no-tool
+    # queries for behaving exactly as designed.
+    expects_uncited: bool = False
+
     # Why this query is here and what it is meant to catch. Not decoration —
     # a failing test whose point nobody remembers gets deleted rather than
     # fixed.

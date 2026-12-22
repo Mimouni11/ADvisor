@@ -172,6 +172,12 @@ def _validate_one(a: Annotation, corpus: Corpus) -> list[Problem]:
             wrong("tools_expected",
                   f"a no-tool query expects no tool, not {a.tools_expected}")
 
+    # Only an answer resting on nothing can be expected to be flagged uncited.
+    if a.expects_uncited and a.type not in ("no-tool", "out-of-scope"):
+        wrong("expects_uncited",
+              f"a {a.type} answer rests on evidence, so being flagged uncited "
+              f"is a fault rather than the expected outcome")
+
     if a.tools_in_order and len(a.tools_expected) < 2:
         wrong("tools_in_order", "order matters only with two or more tools")
 

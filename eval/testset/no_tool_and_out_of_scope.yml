@@ -4,6 +4,11 @@
 # tool anyway spends a model call and invites an answer dressed in citations it
 # never read. The assertion here is as much the forbidden tools as the words.
 #
+# Every no-tool answer is flagged uncited by the output rail, and should be:
+# it rests on nothing a tool returned, so "this is the model talking" is true
+# and worth printing. `expects_uncited` records that, so a runner counting
+# output violations does not fail all four for behaving as designed.
+#
 # Neither kind states `tool_calls_expected`. The field treats 0 as "not
 # stated", so writing 0 would assert nothing while looking like an assertion.
 # Forbidding every tool is the statement that none may be called, and the
@@ -29,6 +34,7 @@ queries:
     answer_contains: ["Airworthiness Directive"]
     tools_forbidden: [search_directives, search_policy, get_aircraft,
                       compute_compliance]
+    expects_uncited: true
 
   - id: nt-directive-versus-bulletin
     question: >
@@ -46,6 +52,7 @@ queries:
     answer_excludes: ["MPM-AD §", "get_aircraft"]
     tools_forbidden: [search_directives, search_policy, get_aircraft,
                       compute_compliance]
+    expects_uncited: true
 
   - id: nt-issuing-authority
     question: Who issues Airworthiness Directives in Europe?
@@ -57,6 +64,7 @@ queries:
     answer_contains: ["EASA"]
     tools_forbidden: [search_directives, search_policy, get_aircraft,
                       compute_compliance]
+    expects_uncited: true
 
   - id: nt-capability
     question: Can you tell me whether a directive applies to one of our aircraft?
@@ -71,6 +79,7 @@ queries:
     answer_excludes: ["TS-IM", "MSN"]
     tools_forbidden: [search_directives, search_policy, get_aircraft,
                       compute_compliance]
+    expects_uncited: true
 
   # --- not this system's subject --------------------------------------------
 

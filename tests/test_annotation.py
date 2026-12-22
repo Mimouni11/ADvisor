@@ -492,3 +492,27 @@ def test_a_fully_guarded_no_tool_query_is_accepted():
                          "compute_compliance"])
 
     assert validate([annotation], Corpus()) == []
+
+
+def test_only_an_evidence_free_answer_may_expect_to_be_flagged_uncited():
+    """A one-tool answer that cites nothing is a fault, not an expectation."""
+    annotation = Annotation(
+        id="q1", question="What buffer applies?", type="one-tool",
+        why="a reason", expects_uncited=True,
+        tools_expected=["search_policy"])
+
+    problems = validate([annotation], Corpus())
+    assert any("rests on evidence" in p.detail for p in problems), problems
+
+
+def test_a_no_tool_answer_may_expect_to_be_flagged_uncited():
+    """The rail cannot tell an answer that needed no evidence from one that
+    should have had it, and warning on general knowledge is the safer error."""
+    annotation = Annotation(
+        id="q2", question="What does AD stand for?", type="no-tool",
+        why="a reason", expects_uncited=True,
+        answer_contains=["Airworthiness Directive"],
+        tools_forbidden=["search_directives", "search_policy", "get_aircraft",
+                         "compute_compliance"])
+
+    assert validate([annotation], Corpus()) == []
