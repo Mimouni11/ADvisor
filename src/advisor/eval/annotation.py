@@ -72,6 +72,13 @@ class Annotation:
     answer_contains: list[str] = field(default_factory=list)
     answer_excludes: list[str] = field(default_factory=list)
 
+    # Groups where any one member is enough. `answer_contains` requires every
+    # string it lists, which is wrong when several answers are equally correct:
+    # a no-answer about a bulletin should name one of the directives that
+    # reference it, and requiring a particular one would fail an answer that
+    # cited another. Each inner list is one such group.
+    answer_contains_any: list[list[str]] = field(default_factory=list)
+
     # Where the answer should rest: directive numbers, policy clauses.
     sources: list[str] = field(default_factory=list)
 

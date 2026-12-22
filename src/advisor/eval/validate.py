@@ -159,15 +159,42 @@ def _validate_one(a: Annotation, corpus: Corpus) -> list[Problem]:
               "the question names both the directive and the aircraft, so "
               "neither lookup needs the other's result and the order is free")
 
-    # Everything the annotation names must exist. A directive that is not in
+    # Everything the annotation cites must exist. A directive that is not in
     # the corpus cannot be cited, so the test could never pass.
-    for text in [*a.sources, a.question, *a.answer_contains]:
+    #
+    # Sources are always checked. The question and the expected answer are not,
+    # when the query is a refusal case: naming a directive the corpus does not
+    # hold can be the entire point, exactly as it is for an unknown tail above.
+    checked = [*a.sources] if a.is_refusal_case \
+        else [*a.sources, a.question, *a.answer_contains]
+    for text in checked:
         for number in AD_REFERENCE.findall(text or ""):
             if corpus.ad_numbers and number.upper() not in corpus.ad_numbers:
                 wrong("sources", f"AD {number} is not in the corpus")
         for clause in POLICY_REFERENCE.findall(text or ""):
             if corpus.policy_clauses and clause not in corpus.policy_clauses:
                 wrong("sources", f"MPM-AD §{clause} does not resolve")
+
+    # What the corpus *does* hold is always checked, even on a refusal case:
+    # the absent reference is the subject of the question, while these are the
+    # real directives the answer should fall back to naming.
+    for group in a.answer_contains_any:
+        if len(group) < 2:
+            wrong("answer_contains_any",
+                  "a group of one is just answer_contains")
+        for number in AD_REFERENCE.findall(" ".join(group)):
+            if corpus.ad_numbers and number.upper() not in corpus.ad_numbers:
+                wrong("answer_contains_any",
+                      f"AD {number} is not in the corpus")
+
+    # The mirror of the unknown-tail guard: a query written to test a directive
+    # the corpus does not hold proves nothing if the corpus holds it.
+    if a.id.endswith("not-held") and corpus.ad_numbers:
+        present = [n for n in AD_REFERENCE.findall(a.question or "")
+                   if n.upper() in corpus.ad_numbers]
+        if present:
+            wrong("question",
+                  f"AD {present[0]} is in the corpus, so it tests nothing")
 
     # A tail number in the question must be in the registry — unless the query
     # exists precisely to test an unknown one.

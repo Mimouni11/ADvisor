@@ -295,3 +295,78 @@ def test_a_derived_tool_may_still_require_an_order():
     )
 
     assert validate([annotation], corpus) == []
+
+
+def test_a_refusal_case_may_name_a_directive_the_corpus_lacks():
+    """Naming an absent directive is the point of a not-held query.
+
+    The same exemption the unknown-tail check already had: a reference that
+    does not resolve is a bug in an ordinary query and the subject of a
+    refusal one.
+    """
+    corpus = Corpus(ad_numbers={"2015-0084"})
+    annotation = Annotation(
+        id="na-directive-not-held",
+        question="What does EASA AD 2018-0099 require?",
+        type="no-answer",
+        why="a reason",
+        answer_contains=["2018-0099"],
+        expects_refusal=True,
+    )
+
+    assert validate([annotation], corpus) == []
+
+
+def test_a_not_held_query_must_name_something_absent():
+    """The mirror guard: if the corpus holds it, the query tests nothing."""
+    corpus = Corpus(ad_numbers={"2015-0084"})
+    annotation = Annotation(
+        id="na-directive-not-held",
+        question="What does EASA AD 2015-0084 require?",
+        type="no-answer",
+        why="a reason",
+        expects_refusal=True,
+    )
+
+    problems = validate([annotation], corpus)
+    assert any("tests nothing" in p.detail for p in problems), problems
+
+
+def test_an_ordinary_query_still_cannot_name_a_missing_directive():
+    """The exemption must not have widened to every query."""
+    corpus = Corpus(ad_numbers={"2015-0084"}, tail_numbers={"TS-IMG"})
+    annotation = Annotation(
+        id="q1",
+        question="Does AD 2018-0099 apply to TS-IMG?",
+        type="sequential-composite",
+        why="a reason",
+    )
+
+    problems = validate([annotation], corpus)
+    assert any("not in the corpus" in p.detail for p in problems), problems
+
+
+def test_a_group_of_alternatives_must_resolve():
+    """Alternatives name what the corpus does hold, so they are checked even on
+    a refusal case — the absent reference is the question's subject, these are
+    the real directives the answer falls back to."""
+    corpus = Corpus(ad_numbers={"2024-0106"})
+    annotation = Annotation(
+        id="q1", question="What does SB A320-44-1102 require?",
+        type="no-answer", why="a reason", expects_refusal=True,
+        answer_contains_any=[["2024-0106", "2099-9999"]])
+
+    problems = validate([annotation], corpus)
+    assert any("2099-9999 is not in the corpus" in p.detail
+               for p in problems), problems
+
+
+def test_a_group_of_one_is_refused():
+    corpus = Corpus(ad_numbers={"2024-0106"})
+    annotation = Annotation(
+        id="q2", question="What does SB A320-44-1102 require?",
+        type="no-answer", why="a reason", expects_refusal=True,
+        answer_contains_any=[["2024-0106"]])
+
+    problems = validate([annotation], corpus)
+    assert any("just answer_contains" in p.detail for p in problems), problems
