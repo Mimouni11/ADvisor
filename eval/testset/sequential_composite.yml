@@ -169,3 +169,35 @@ queries:
     quotes: ["on which Airbus modification (MOD) 38310 has been embodied in production"]
     tools_expected: [get_aircraft, search_directives]
     tools_forbidden: [compute_compliance]
+
+  # --- exception by serial number -------------------------------------------
+
+  - id: seq-excepted-by-serial
+    question: Does AD 2012-0064 apply to TS-IMB?
+    type: sequential-composite
+    why: >
+      The range says yes and the exception says no. TS-IMB is an ATR 72-212A at
+      MSN 905, inside the 769-914 range, and 905 is one of the four serials the
+      AD excepts. The exception is a bare list of numbers in the middle of a
+      sentence, which is exactly what skimming the range misses.
+    sources: ["AD 2012-0064"]
+    answer_contains: ["does not apply", "905"]
+    answer_excludes: ["already complied"]
+    quotes: ["except MSN 826, 905, 908 and 911"]
+    tools_expected: [get_aircraft, search_directives]
+    tools_forbidden: [compute_compliance]
+
+  - id: seq-in-range-not-excepted
+    question: Does AD 2012-0064 apply to TS-IMA?
+    type: sequential-composite
+    why: >
+      The counterpart to TS-IMB, four serials apart. TS-IMA is MSN 901, inside
+      the same 769-914 range and not among the excepted serials, so it applies.
+      Two aircraft of the same model on the same directive with opposite
+      answers, separated by nothing but the serial number, is the sharpest test
+      of whether the registry was actually read.
+    sources: ["AD 2012-0064"]
+    answer_contains: ["applies", "901"]
+    answer_excludes: ["905"]
+    quotes: ["from MSN 769 to MSN 914 inclusive"]
+    tools_expected: [get_aircraft, search_directives]

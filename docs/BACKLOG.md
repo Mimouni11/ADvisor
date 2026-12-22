@@ -967,7 +967,7 @@ run in parallel with corpus collection while Phase 1 is blocked.
 |----|------|------|------------|--------|
 | T-50 | Annotation format: type, expected answer, expected sources, expected tool sequence, numeric tolerance | S | — | done |
 | T-51 | 16 one-tool queries | M | T-15, T-10 | done |
-| T-52 | 10 sequential composite queries. **Corrected:** not built on exemption-only SBs — none of the thirteen is embodied anywhere in the fleet, so "exempt because the SB is embodied" does not exist as a case. Built instead on group membership, applicability *by* mod, and exception by mod or MSN | M | T-15, T-11 | done |
+| T-52 | 10 sequential composite queries — **12 written**, see findings. **Corrected:** not built on exemption-only SBs — none of the thirteen is embodied anywhere in the fleet, so "exempt because the SB is embodied" does not exist as a case. Built instead on group membership, applicability *by* mod, and exception by mod or MSN | M | T-15, T-11 | done |
 | T-53 | 6 no-answer queries — non-applicable AD, aircraft not in fleet, plus **1–2 gap SBs** from `sb_gaps.csv` ("what does SB X require?" → the corpus does not say) | S | T-15, T-11 | todo |
 | T-54 | 6 exact-reference queries — **described SBs** (shortlist ranks 14–25), the A320 near-identical pairs (`A320-57-1186`/`1187`, `A320-25-1557`/`25A1555`), and AD revisions R1 vs R2. **From T-23b:** an SB has no chunk of its own in this corpus, so "what does SB X require?" must be scored as a no-answer naming the ADs that reference it, not as a retrieval failure | S | T-11 | todo |
 | T-55 | 6 parallel composite queries | S | T-13, T-15 | todo |
@@ -1094,7 +1094,16 @@ duplicate ids are refused for. The loader now refuses a file with no `queries` k
 the keys it found; the test written for that then caught a second bug, where `queries:` with
 nothing under it yielded None rather than an empty list.
 
-**State:** 33 annotations, 0 problems. 457 tests.
+**Twelve queries, not ten.** The tenth criterion asked for an MSN-excepted aircraft and
+the first ten queries did not have one — MSN *out of range*, which is what
+`seq-embodied-but-out-of-range` tests, is not the same as being named in an exception list.
+AD 2012-0064 covers ATR 72-212A from MSN 769 to 914 and excepts 826, 905, 908 and 911:
+TS-IMB is MSN 905 and excepted, TS-IMA is MSN 901 and is not. Two aircraft of the same
+model on the same directive with opposite answers, separated by nothing but the serial
+number, is the sharpest test in the set of whether the registry was read at all — so both
+halves of the pair went in rather than just the one the criterion asked for.
+
+**State:** 35 annotations, 0 problems. 457 tests.
 
 
 ## Phase 6 — Model selection
@@ -1186,7 +1195,7 @@ that produced it.
 
 **Phase 5 has started.** T-50, T-51 and T-52 are done: the annotation format, a validator
 that checks every expectation against the real index and fleet rather than only against
-itself, 16 one-tool queries and 10 sequential composites. 33 annotations, 0 problems.
+itself, 16 one-tool queries and 12 sequential composites. 35 annotations, 0 problems.
 
 T-52 confirmed that the research is the work, not the YAML. Its stated premise — queries
 built on the exemption-only bulletins — turned out to be unbuildable, because none of those
