@@ -68,6 +68,17 @@ define user ask about policy
   "who approves a deferral"
   "how long can an AD task be deferred"
   "what records must be kept for an AD action"
+  # How long, not only what: the manual answers retention duration in its own
+  # clause, and none of the examples asked for it. "How long are the records
+  # kept" was refused while "what records must be kept" passed.
+  "how long are the records kept"
+  "what is the record retention period"
+  "how long must AD records be retained"
+  # The buffer asked without the "emergency" qualifier, and in the past tense,
+  # which is how it is asked after a limit has already been passed.
+  "what planning buffer applies"
+  "what planning buffer should have applied"
+  "what buffer applies to this directive"
   "when must a compliance issue be escalated"
   "what evidence is needed to record an AD as not applicable"
 
