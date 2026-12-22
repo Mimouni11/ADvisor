@@ -673,6 +673,50 @@ primary failing slowly — a slow primary read as a slow fallback, which would h
 anyone debugging the wrong model. The refused primary is now its own record with its own
 timing and error. That is the second time the trace misled by being tidier than the truth.
 
+**Reopened by T-56.** Half of this task was not done, and the row said it was. "No deadline
+without a calculator result" was implemented properly — it compares the claim against the
+tool calls. "The answer cites sources" was implemented as `CITATION.search(text)`: whether
+something citation-shaped appears. Nothing compared the reference to the run.
+
+It was found in the field, by a query from the test set. Asked which document wins when the
+maintenance manual and a directive disagree, the model called **no tool at all** and
+answered "according to MPM-AD §6.1, the directive prevails". §6.1 does say that. That is
+what makes it the worst failure this system can produce: the clause number is right, the
+paraphrase is right, nothing was read, and the reference came out of the model's weights.
+An engineer reading the answer cannot tell. The rail printed no warning.
+
+**The rail was exactly backwards.** Two honest no-tool answers in the same session — "EASA
+issues Airworthiness Directives in Europe" — were flagged UNCITED and banner-warned, because
+they claimed no source. The fabricated clause reference passed clean, because it looked
+cited. The rail punished candour and rewarded a convincing surface.
+
+**The loop had been recording this the whole time.** `answered_without_evidence` exists on
+the answer and in the trace, and its docstring reads "Composed from the model alone. T-43
+decides what to do about it." T-43 never decided. `ask.py` printed "answered with no tool
+call — this is the model talking" beneath an answer the rail had just called clean.
+
+**The check compares references, not presence.** Directive, clause and procedure references
+in the answer are matched against the labels of what the run actually retrieved. The rule is
+deliberately *no grounded reference at all*, rather than *every reference grounded*: a
+correct answer routinely names a directive it read about rather than read, since a
+superseding AD's number appears inside the directive it supersedes — the T-50 lesson — and
+the strict rule would fire on good answers. It catches more than the no-tool case: an answer
+that searches policy and then cites a clause the search never returned is flagged too.
+Validated against the six stored traces with no false positives.
+
+**Four existing tests failed, and all four were fixture bugs.** The `Answer` stub carried no
+citations and the scripted tool returned none, so every cited answer in the suite looked
+ungrounded. The fixtures now carry the sources their text cites, which is what a real run
+looks like. The stub does not default to "grounded": an empty citation list is a case the
+rail must catch, not a convenience for tests.
+
+**The live suite was blind to this too.** `tests/test_agent_end_to_end.py` skips with "the
+model answered without searching directives" — treating an answer composed from the model
+alone as *not a result* rather than as a fault. Both guards appeared to cover this and
+neither did. Left as it is for now and recorded here; T-73 measures invention rate, but
+measuring is not preventing.
+
+
 ### T-42 findings
 
 **Installing NeMo cost nothing it was feared to cost.** The `rails` extra was separated
@@ -956,7 +1000,7 @@ run in parallel with corpus collection while Phase 1 is blocked.
 | T-40 | LangGraph agent: tool loop, state within and across requests, fixed step cap | L | T-30..T-35 | **done** |
 | T-41 | System prompt + tool-choice guidance; aircraft type passed from `get_aircraft` into `search_directives` | M | T-40 | **done** |
 | T-42 | Input rail (NeMo Guardrails): refuse out-of-scope before the agent runs | M | T-40 | **done** |
-| T-43 | Output rail: answer cites sources; no deadline stated without a calculator result | M | T-40 | **done** |
+| T-43 | Output rail: answer cites sources; no deadline stated without a calculator result. **Reopened by T-56:** "cites sources" had been implemented as "a citation-shaped string is present", so an invented clause reference passed; now checked against what the run retrieved | M | T-40 | **done** |
 | T-44 | Run trace: tool calls, documents cited, model calls, latency — the input to the metrics | S | T-40 | **done** |
 
 ---
