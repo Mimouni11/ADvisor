@@ -454,3 +454,41 @@ def test_an_unstated_call_count_is_not_checked():
         tools_expected=["search_policy"])
 
     assert validate([annotation], corpus) == []
+
+
+def test_a_no_tool_query_must_forbid_every_tool():
+    """Restraint is only asserted by forbidding the tools.
+
+    `tool_calls_expected: 0` reads as an assertion and is not one, because 0
+    means "not stated" — eight queries were written that way before this guard
+    existed.
+    """
+    annotation = Annotation(
+        id="q1", question="What does AD stand for?", type="no-tool",
+        why="a reason", tools_forbidden=["search_directives"])
+
+    problems = validate([annotation], Corpus())
+    assert any("must forbid every tool" in p.detail for p in problems), problems
+
+
+def test_a_no_tool_query_cannot_expect_a_tool():
+    annotation = Annotation(
+        id="q2", question="What does AD stand for?", type="no-tool",
+        why="a reason",
+        tools_expected=["search_policy"],
+        tools_forbidden=["search_directives", "search_policy", "get_aircraft",
+                         "compute_compliance"])
+
+    problems = validate([annotation], Corpus())
+    assert any("expects no tool" in p.detail for p in problems), problems
+
+
+def test_a_fully_guarded_no_tool_query_is_accepted():
+    annotation = Annotation(
+        id="q3", question="What does AD stand for?", type="no-tool",
+        why="a reason",
+        answer_contains=["Airworthiness Directive"],
+        tools_forbidden=["search_directives", "search_policy", "get_aircraft",
+                         "compute_compliance"])
+
+    assert validate([annotation], Corpus()) == []

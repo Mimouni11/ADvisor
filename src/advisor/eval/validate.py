@@ -159,6 +159,19 @@ def _validate_one(a: Annotation, corpus: Corpus) -> list[Problem]:
                   f"{a.tool_calls_expected} calls will not fit the step cap; "
                   f"at most {MAX_TOOL_CALLS} leave a turn to answer in")
 
+    # A no-tool query asserts restraint, and the only way to assert it is to
+    # forbid the tools. `tool_calls_expected: 0` reads as an assertion and is
+    # not one, because 0 means "not stated".
+    if a.type == "no-tool":
+        unguarded = sorted(set(KNOWN_TOOLS) - set(a.tools_forbidden))
+        if unguarded:
+            wrong("tools_forbidden",
+                  f"a no-tool query must forbid every tool; missing "
+                  f"{', '.join(unguarded)}")
+        if a.tools_expected:
+            wrong("tools_expected",
+                  f"a no-tool query expects no tool, not {a.tools_expected}")
+
     if a.tools_in_order and len(a.tools_expected) < 2:
         wrong("tools_in_order", "order matters only with two or more tools")
 
