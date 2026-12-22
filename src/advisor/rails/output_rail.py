@@ -14,6 +14,15 @@ off a directive; "due by 14 March 2027" is a conclusion only the calculator can
 reach. A check that fires on any date would fire on nearly every answer, and a
 rail that cries wolf is ignored — so the trigger is the *claim*, not the digits.
 
+**A citation is a claim about the run, not a decoration.** Until T-56 this rail
+asked only whether a citation-shaped string was present, so an answer that
+invented a clause reference satisfied it while an honest "I have no source for
+this" was flagged. That is backwards, and it was found in the field: asked which
+document wins a conflict, the model called no tool and answered "according to
+MPM-AD §6.1, the directive prevails". The clause says exactly that, which is
+what makes it dangerous — nothing was read, and the reference was produced from
+the model's weights. A reader cannot tell that from the text. The run can.
+
 **A violation annotates, it does not withhold.** Suppressing the answer leaves
 the asker unable to tell a blocked answer from no answer at all, and throws
 away the retrieved evidence along with the suspect sentence. The claim and the
@@ -45,8 +54,15 @@ COMPLIANCE_CLAIMS = re.compile(
 # Any of the citation forms the retrieval layer produces.
 CITATION = re.compile(r"(AD\s*\d{4}-\d{4}|MPM-AD\s*§|PRO-AD-\d+)", re.I)
 
-# Phrases that mark an answer as declining rather than asserting. Such an
-# answer has nothing to cite, and that is correct.
+# The same forms, captured so one reference can be compared with another. The
+# directive pattern keeps the revision suffix, because citing R1 when R2 was
+# retrieved is a different claim.
+REFERENCES = (
+    re.compile(r"\bAD\s*(\d{4}-\d{3,4}(?:R\d+)?(?:-E)?)", re.I),
+    re.compile(r"MPM-AD\s*§\s*(\d+(?:\.\d+)*)", re.I),
+    re.compile(r"\bPRO-AD-(\d+)\b", re.I),
+)
+
 # Phrases that mark an answer as declining rather than asserting. Such an
 # answer has nothing to cite, and that is correct.
 #
@@ -71,6 +87,11 @@ WARNING_UNVERIFIED_DATE = (
     "UNVERIFIED: this answer states a compliance conclusion that no "
     "calculation produced. Do not act on it. Ask again so the compliance "
     "calculator runs, or check the directive directly."
+)
+WARNING_CITATION_WITHOUT_EVIDENCE = (
+    "UNSOURCED CITATION: this answer names a directive or clause that this run "
+    "never retrieved. The reference came from the model, not from a document. "
+    "Do not act on it. Ask again so the sources are fetched."
 )
 WARNING_NO_CITATION = (
     "UNCITED: this answer does not say which directive or policy clause it "
@@ -110,6 +131,39 @@ def has_citation(text: str) -> bool:
     return bool(CITATION.search(text or ""))
 
 
+def references(text: str) -> set[str]:
+    """Every directive, clause and procedure reference in a piece of text.
+
+    Normalised so a reference in an answer can be compared with one in a
+    retrieved passage's label: "AD 2011-0229, Applicability" and "AD 2011-0229"
+    are the same source.
+    """
+    found: set[str] = set()
+    for kind, pattern in zip(("ad", "mpm", "pro"), REFERENCES):
+        for match in pattern.findall(text or ""):
+            found.add(f"{kind}:{match.lower()}")
+    return found
+
+
+def unsourced(text: str, citations) -> bool:
+    """Whether the answer rests on no document this run actually retrieved.
+
+    The rule is deliberately "none of them is grounded" rather than "each one
+    is". A correct answer routinely names a directive it read *about* rather
+    than read — a superseding AD's number appears inside the directive it
+    supersedes — and flagging that would fire on good answers. An answer with
+    no grounded reference at all is a different thing: nothing it points to
+    came from the run.
+    """
+    claimed = references(text)
+    if not claimed:
+        return False
+    retrieved: set[str] = set()
+    for citation in citations or ():
+        retrieved |= references(str(citation))
+    return not (claimed & retrieved)
+
+
 def check(answer) -> OutputDecision:
     """Check a finished run's answer against what the run actually did."""
     text = (getattr(answer, "text", "") or "").strip()
@@ -132,6 +186,10 @@ def check(answer) -> OutputDecision:
     if not has_citation(text):
         decision.violations.append("no_citation")
         decision.warnings.append(WARNING_NO_CITATION)
+    elif unsourced(text, getattr(answer, "citations", ())):
+        # Cited, but not from anything this run read.
+        decision.violations.append("citation_without_evidence")
+        decision.warnings.append(WARNING_CITATION_WITHOUT_EVIDENCE)
 
     decision.ok = not decision.violations
     return decision
