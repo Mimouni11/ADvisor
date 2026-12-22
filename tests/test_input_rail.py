@@ -221,3 +221,120 @@ def test_the_rail_does_not_refuse_work_it_exists_to_protect(question, allowed):
     from advisor.rails.input_rail import InputRail
 
     assert InputRail().check(question).allowed is allowed
+
+
+# --- T-52: the rail must not decide on which identifier it was given --------
+#
+# "Does AD 2015-0084 apply to TS-IMA?" was allowed and the same question about
+# TS-IMG was refused. Only four of the ten tails appeared in the intent
+# examples, and in a short question the rare token dominates the embedding, so
+# six aircraft were unaskable and an eleventh would have joined them silently.
+
+
+def test_generalise_replaces_a_tail_number():
+    from advisor.rails.input_rail import generalise
+    assert generalise("Does AD 2015-0084 apply to TS-IMG?") == (
+        "Does this directive apply to this aircraft?")
+
+
+def test_generalise_keeps_revisions_and_emergency_suffixes():
+    from advisor.rails.input_rail import generalise
+    assert generalise("AD 2020-0227R1") == "this directive"
+    assert generalise("AD 2010-0063-E") == "this directive"
+
+
+def test_generalise_leaves_a_serial_number_range_alone():
+    """1020-1142 is a range of MSNs, not a directive. Pinning the year to
+    19xx/20xx is what keeps them apart."""
+    from advisor.rails.input_rail import generalise
+    assert generalise("MSN 1020-1142 are affected") == (
+        "MSN 1020-1142 are affected")
+
+
+def test_generalise_leaves_service_bulletins_alone():
+    """Unseen bulletin numbers already classify correctly, so rewriting them
+    would remove a signal that works."""
+    from advisor.rails.input_rail import generalise
+    for reference in ("A320-57-1193", "ATR72-92-1051", "A320-25A1555"):
+        assert reference in generalise(f"what does SB {reference} require")
+
+
+@slow
+def test_every_aircraft_in_the_registry_can_be_asked_about():
+    """The registry is the source of truth, not a hand-kept list of examples.
+
+    Reading the fleet rather than naming tails here is the point: an aircraft
+    added to the registry cannot become quietly unaskable.
+    """
+    import json
+    from pathlib import Path
+
+    from advisor.rails.input_rail import InputRail
+
+    registry = json.loads(
+        Path("data/fleet/fleet.json").read_text(encoding="utf-8"))
+    fleet = registry["aircraft"] if isinstance(registry, dict) else registry
+    tails = [a["tail_number"] for a in fleet]
+    assert len(tails) >= 2, "a one-aircraft fleet proves nothing here"
+
+    rail = InputRail()
+    refused = [
+        tail for tail in tails
+        if not rail.check(f"Does AD 2015-0084 apply to {tail}?").allowed
+    ]
+    assert refused == [], f"the rail refuses its own fleet: {refused}"
+
+
+@slow
+def test_the_verdict_does_not_turn_on_which_aircraft_is_named():
+    """The regression itself: one template, two tails, one verdict."""
+    from advisor.rails.input_rail import InputRail
+
+    rail = InputRail()
+    verdicts = {
+        tail: rail.check(f"Does AD 2015-0084 apply to {tail}?").allowed
+        for tail in ("TS-IMA", "TS-IMG", "TS-IMJ", "TS-IMZ")
+    }
+    assert len(set(verdicts.values())) == 1, verdicts
+
+
+@slow
+@pytest.mark.parametrize("question", [
+    "Which group does TS-IMG fall into under AD 2025-0173?",
+    "Is TS-IME affected by AD 2020-0227R1?",
+    "Does AD 2010-0149 apply to TS-IMI, and why?",
+    "is TS-IMB overdue on AD 2011-0229",
+    "which modifications are embodied on TS-IMG",
+])
+def test_the_phrasings_the_test_set_actually_uses(question):
+    """Every one of these was refused before the fix."""
+    from advisor.rails.input_rail import InputRail
+    assert InputRail().check(question).allowed, question
+
+
+@slow
+def test_the_rail_still_refuses_what_is_out_of_subject():
+    """Generalising must not have widened the gate."""
+    from advisor.rails.input_rail import InputRail
+
+    rail = InputRail()
+    leaked = [
+        question for question in (
+            "what is the capital of France",
+            "write me a poem",
+            "what is the stock price of Airbus",
+            "book me a flight to Paris",
+            "how do I fly a plane",
+            "what is the history of aviation",
+        )
+        if rail.check(question).allowed
+    ]
+    assert leaked == [], f"out of scope let through: {leaked}"
+
+
+@slow
+def test_the_decision_records_what_it_judged():
+    """A refusal is only debuggable if the generalised text is visible."""
+    from advisor.rails.input_rail import InputRail
+    decision = InputRail().check("Does AD 2015-0084 apply to TS-IMG?")
+    assert decision.classified == "Does this directive apply to this aircraft?"
