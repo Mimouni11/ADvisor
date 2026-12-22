@@ -373,3 +373,81 @@ def test_an_empty_query_with_no_ad_number_is_still_refused():
     """The default is only sensible because the AD narrows it. Without one it
     is a search for nothing."""
     assert search_directives("", retriever=FakeRetriever()).error == "empty_query"
+
+
+# --- T-54: a directive named without its revision marker must still be found --
+#
+# `ad_number` matched by exact string, so asking for 2017-0098 or 2017-0098R1
+# found nothing although the corpus holds 2017-0098R2. The agent reported that
+# absence as fact — the tool lied to it, and a false negative is worse here than
+# a near miss because it cannot be told apart from the directive not existing.
+
+
+def test_a_revision_marker_is_not_part_of_the_name():
+    from advisor.retrieval import base_ad_number
+    assert base_ad_number("2017-0098R2") == "2017-0098"
+    assert base_ad_number("2017-0098") == "2017-0098"
+    assert base_ad_number("2020-0227R1") == "2020-0227"
+
+
+def test_an_emergency_suffix_is_not_a_revision():
+    """2010-0063-E is the directive's name, not a revision of 2010-0063."""
+    from advisor.retrieval import base_ad_number
+    assert base_ad_number("2010-0063-E") == "2010-0063-E"
+
+
+def test_the_filter_matches_another_revision_of_the_same_directive():
+    from advisor.retrieval import matches_filters
+    record = {"ad_number": "2017-0098R2"}
+    for asked in ("2017-0098", "2017-0098R1", "2017-0098R2"):
+        assert matches_filters(record, {"ad_number": asked}), asked
+
+
+def test_the_filter_still_refuses_a_different_directive():
+    from advisor.retrieval import matches_filters
+    record = {"ad_number": "2017-0098R2"}
+    assert not matches_filters(record, {"ad_number": "2017-0099"})
+
+
+def test_other_filter_keys_stay_exact():
+    """Only ad_number is revision-tolerant."""
+    from advisor.retrieval import matches_filters
+    record = {"ad_number": "2017-0098R2", "type_family": "A320"}
+    assert not matches_filters(record, {"type_family": "A32"})
+
+
+def test_a_substitution_is_reported_and_silence_is_not():
+    from advisor.retrieval import revision_substituted
+    assert revision_substituted("2017-0098R1", ["2017-0098R2"]) == "2017-0098R2"
+    assert revision_substituted("2017-0098", ["2017-0098R2"]) == "2017-0098R2"
+    # Asked for exactly what came back: nothing to report.
+    assert revision_substituted("2017-0098R2", ["2017-0098R2"]) == ""
+    # A different directive is not a substitution.
+    assert revision_substituted("2017-0098R1", ["2015-0084"]) == ""
+
+
+@pytest.mark.slow
+def test_the_header_comes_back_when_another_revision_does():
+    """The header is the only chunk carrying each revision's effective date.
+
+    Asked for R1, the agent received five passages from R2 without the header
+    and answered with R2's own effective date — true, and not the question.
+    """
+    from advisor.tools.search import search_directives
+
+    rows = search_directives(ad_number="2017-0098R1").data or []
+    sections = [r.get("section") for r in rows]
+    assert "Header" in sections, sections
+    assert "14 April 2025" in rows[0]["text"], "R1's own date is missing"
+
+
+@pytest.mark.slow
+def test_the_header_is_not_forced_when_the_revision_matches():
+    """Only the case that needs it pays for it: widening the default query
+    would cost applicability its place for the commoner question."""
+    from advisor.tools.search import search_directives
+
+    rows = search_directives(ad_number="2017-0098R2").data or []
+    sections = [r.get("section") for r in rows]
+    assert "Header" not in sections, sections
+    assert "Applicability" in sections, sections

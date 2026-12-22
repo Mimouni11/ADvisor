@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -269,20 +270,64 @@ class DenseIndex:
         return hits
 
 
+REVISION_SUFFIX = re.compile(r"R\d+$", re.IGNORECASE)
+
+
+def base_ad_number(number: str) -> str:
+    """A directive without its revision marker.
+
+    2017-0098, 2017-0098R1 and 2017-0098R2 are one directive at three
+    revisions. The suffix is a revision marker, not part of the name, and a
+    maintenance engineer refers to the directive without it.
+    """
+    return REVISION_SUFFIX.sub("", (number or "").strip().upper())
+
+
 def matches_filters(record: dict, filters: dict[str, Any]) -> bool:
     """Every filter must match. A list value means "any of these".
 
     Shared with the lexical leg: the two legs must agree on what a filter means,
     or T-24 merges two lists that were narrowed differently.
+
+    ``ad_number`` matches on the base number, so asking for 2017-0098 or
+    2017-0098R1 finds the 2017-0098R2 the corpus holds. Exact matching made the
+    tool answer "not in the corpus" for a directive that is in the corpus, and
+    the agent reported that absence as fact — a false negative is worse here
+    than a near miss, because it is indistinguishable from the directive not
+    existing. Callers are told which revision came back; see
+    ``revision_substituted``. Every other key stays exact.
     """
     for key, wanted in filters.items():
         value = record.get(key)
         if isinstance(wanted, (list, tuple, set)):
-            if value not in wanted:
+            if key == "ad_number":
+                if base_ad_number(str(value)) not in {
+                        base_ad_number(str(w)) for w in wanted}:
+                    return False
+            elif value not in wanted:
+                return False
+        elif key == "ad_number":
+            if base_ad_number(str(value)) != base_ad_number(str(wanted)):
                 return False
         elif value != wanted:
             return False
     return True
+
+
+def revision_substituted(asked: str, found: Iterable[str]) -> str:
+    """The revision actually returned, when it is not the one asked for.
+
+    Returning R2 to someone who asked for R1 without saying so trades a false
+    negative for a silent substitution, which is a different wrong answer.
+    """
+    if not asked:
+        return ""
+    wanted = (asked or "").strip().upper()
+    for number in found:
+        held = (number or "").strip().upper()
+        if held and held != wanted and base_ad_number(held) == base_ad_number(wanted):
+            return held
+    return ""
 
 
 def all_chunks(ad_chunks: Iterable, policy_chunks: Iterable) -> list:
