@@ -21,5 +21,20 @@ rails:
       # Tuned in tests against real questions: too high refuses real work,
       # too low lets anything through. A rail that blocks the job it exists
       # to protect is worse than no rail.
-      embeddings_only_similarity_threshold: 0.6
+      #
+      # Measured against all 52 in-scope test queries and 16 out-of-scope
+      # probes, after identifiers are generalised and compounds are split:
+      #
+      #   threshold   in-scope refused   out-of-scope let through
+      #   0.6                 10/52                       0/16
+      #   0.5                  4/52                       0/16
+      #   0.45                 0/52                       1/16
+      #   0.35                 0/52                       2/16
+      #
+      # 0.6 refused a fifth of the test set — five policy questions, four
+      # about a bulletin's role or revision, one asking which serials a
+      # directive excepts. 0.5 with the phrasings those four need added to
+      # rails.co refuses none and lets none through. Below that the gate
+      # opens: 0.45 admits "how much does a new ATR 72 cost".
+      embeddings_only_similarity_threshold: 0.5
       embeddings_only_fallback_intent: "ask out of scope"

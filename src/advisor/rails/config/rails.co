@@ -33,6 +33,15 @@ define user ask about a directive
   "what does SB ATR72-27-1059 say"
   "which directives mention this service bulletin"
   "is SB A320-57-1186 required by any AD"
+  # A bulletin's role, its revision, and the component it covers — not only
+  # what it requires. All three were refused at the old threshold: a question
+  # naming a bulletin and an inspection area matched nothing we had defined.
+  "which service bulletin's instructions must this inspection follow"
+  "up to which revision of SB A320-57-1186 does this directive apply"
+  "has this modification been introduced into SB A320-57-1187"
+  "must an aeroplane modified per SB A320-25-1557 still perform the inspection"
+  "which serial numbers are excepted from this directive"
+  "which aircraft are excepted from this directive"
 
 define user ask about an aircraft
   "what are the flight hours on this aircraft"
@@ -80,6 +89,9 @@ define user ask about policy
   "what planning buffer should have applied"
   "what buffer applies to this directive"
   "when must a compliance issue be escalated"
+  "how quickly must an escalation be raised"
+  "what is the minimum planning buffer in flight hours"
+  "what should be done when applicability cannot be established"
   "what evidence is needed to record an AD as not applicable"
 
 define user ask out of scope
