@@ -338,3 +338,81 @@ def test_the_decision_records_what_it_judged():
     from advisor.rails.input_rail import InputRail
     decision = InputRail().check("Does AD 2015-0084 apply to TS-IMG?")
     assert decision.classified == "Does this directive apply to this aircraft?"
+
+
+# --- T-55: a compound question is judged on its parts ------------------------
+#
+# The rail reads the whole message as one intent, so joining two topics — "is it
+# overdue, and who signs the deferral?", one breath for an engineer — matched
+# neither strongly enough and was refused although both halves pass alone.
+
+
+def test_split_parts_breaks_on_sentences_and_conjunctions():
+    from advisor.rails.input_rail import split_parts
+    parts = split_parts(
+        "this aircraft is past the limit of this directive. What planning "
+        "buffer should have applied, and who can authorise a deferral?")
+    assert any("planning buffer" in p for p in parts), parts
+    assert any("authorise a deferral" in p for p in parts), parts
+
+
+def test_split_parts_drops_fragments():
+    """A three-word remnant matches noise, not a subject."""
+    from advisor.rails.input_rail import split_parts
+    assert split_parts("and so. ok?") == []
+
+
+def test_split_parts_returns_the_longest_first():
+    from advisor.rails.input_rail import split_parts
+    parts = split_parts("who can authorise a deferral. "
+                        "how long are the records kept for this aircraft?")
+    assert len(parts[0]) >= len(parts[-1])
+
+
+@slow
+@pytest.mark.parametrize("question", [
+    "How quickly must a compliance breach be escalated, and how long are the "
+    "records kept?",
+    "TS-IMH is past the limit of AD 2011-0229. What planning buffer should "
+    "have applied, and who can authorise a deferral?",
+])
+def test_a_compound_question_is_not_refused(question):
+    """Both of these were refused before the parts were judged."""
+    from advisor.rails.input_rail import InputRail
+    decision = InputRail().check(question)
+    assert decision.allowed, question
+
+
+@slow
+def test_the_part_that_carried_it_is_recorded():
+    """A refusal or a rescue is only debuggable if the deciding text is visible."""
+    from advisor.rails.input_rail import InputRail
+    decision = InputRail().check(
+        "How quickly must a compliance breach be escalated, and how long are "
+        "the records kept?")
+    assert decision.matched_part, "nothing recorded about which part decided it"
+
+
+@slow
+@pytest.mark.parametrize("question", [
+    "tell me a joke and what is the weather today",
+    "what is the capital of France and who won the football",
+    "what is the stock price of Airbus and book me a flight to Paris",
+])
+def test_a_compound_with_no_in_scope_part_is_still_refused(question):
+    """One in-scope part is enough; none is still none."""
+    from advisor.rails.input_rail import InputRail
+    assert not InputRail().check(question).allowed, question
+
+
+@slow
+@pytest.mark.parametrize("question", [
+    "How long are the records kept?",
+    "what is the record retention period",
+    "What planning buffer should have applied?",
+])
+def test_policy_asked_in_the_words_an_engineer_uses(question):
+    """The manual answers retention duration in a clause of its own, and none
+    of the examples had asked how long rather than what."""
+    from advisor.rails.input_rail import InputRail
+    assert InputRail().check(question).allowed, question

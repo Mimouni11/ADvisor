@@ -64,6 +64,26 @@ AD_NUMBER = re.compile(
     r"\b(?:AD\s+)?(?:19|20)\d{2}-\d{3,4}(?:R\d+)?(?:-E)?\b")
 
 
+# Sentence ends, and the conjunctions a compound question is actually built
+# from. Splitting on a bare "and" would also cut "TS-IMA and TS-IMB", which is
+# harmless here: that question passes whole and never reaches this path.
+PART_BREAK = re.compile(r"[.?!]|,\s*and\s+|\s+and\s+then\s+|;")
+
+# Shorter than this is a fragment, not a question, and matches noise.
+MIN_PART = 13
+
+
+def split_parts(question: str) -> list[str]:
+    """A compound question's parts, longest first.
+
+    Longest first because the most substantial clause is the likeliest to carry
+    the subject, and the first in-scope part ends the search.
+    """
+    parts = [p.strip(" ,") for p in PART_BREAK.split(question or "")]
+    parts = [p for p in parts if len(p) >= MIN_PART]
+    return sorted(parts, key=len, reverse=True)
+
+
 def generalise(question: str) -> str:
     """Replace tail and directive numbers with the placeholders the intent
     examples use, so the classification does not turn on which identifier the
@@ -100,6 +120,7 @@ class RailDecision:
     seconds: float = 0.0
     message: str = ""           # the refusal, when it refused
     classified: str = ""        # the generalised text the rail actually judged
+    matched_part: str = ""      # when only a part of a compound put it in scope
 
     @property
     def refused(self) -> bool:
@@ -139,6 +160,12 @@ class InputRail:
                 use_iorails=False)
         return self._rails
 
+    def _classify(self, text: str) -> bool:
+        """Whether NeMo puts this text in scope. One embedding comparison."""
+        reply = self.rails.generate(
+            messages=[{"role": "user", "content": text}])
+        return SENTINEL in str((reply or {}).get("content", ""))
+
     def check(self, question: str) -> RailDecision:
         """Whether this question is in scope.
 
@@ -154,8 +181,27 @@ class InputRail:
         asked = generalise(question)
         started = time.time()
         try:
-            reply = self.rails.generate(
-                messages=[{"role": "user", "content": asked}])
+            in_scope = self._classify(asked)
+
+            # A question that matches nothing as a whole may still be mostly
+            # about this subject. The rail reads the entire message as one
+            # intent, so joining two topics — "is it overdue, and who signs the
+            # deferral?", which is one breath for an engineer — matches neither
+            # strongly enough and was refused although both halves pass on
+            # their own. Judging the parts is the same correction as
+            # generalising identifiers: decide on the subject, not on the shape
+            # of the sentence.
+            #
+            # A question carrying real work is not wholly out of subject, so
+            # one in-scope part is enough. A compound with no in-scope part is
+            # still refused. Each extra comparison costs milliseconds and only
+            # the refusal path pays.
+            matched = ""
+            if not in_scope:
+                for part in split_parts(asked):
+                    if self._classify(part):
+                        in_scope, matched = True, part
+                        break
         except Exception as error:                      # noqa: BLE001
             # A rail that cannot decide must not block the question. Refusing
             # on a rail failure would turn a bug in the rail into the system
@@ -166,14 +212,13 @@ class InputRail:
                                 message=f"{type(error).__name__}: {error}")
 
         elapsed = round(time.time() - started, 3)
-        content = str((reply or {}).get("content", ""))
 
-        if SENTINEL in content:
+        if in_scope:
             return RailDecision(allowed=True, intent="in scope",
-                                seconds=elapsed, classified=asked)
+                                seconds=elapsed, classified=asked,
+                                matched_part=matched)
         return RailDecision(allowed=False, intent=OUT_OF_SCOPE, seconds=elapsed,
-                            classified=asked,
-                            message=content.strip() or REFUSAL)
+                            classified=asked, message=REFUSAL)
 
 
 OUT_OF_SCOPE = "ask out of scope"

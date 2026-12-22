@@ -1,0 +1,130 @@
+# T-55 — parallel composite queries.
+#
+# Several lookups, none waiting on another's result. The failure these catch is
+# a partial answer presented as a whole one: two aircraft asked about and one
+# answered, or a directive read and the policy governing what follows ignored.
+#
+# The aircraft are named rather than asked for as "the fleet". The agent cannot
+# enumerate the registry — list_tail_numbers is not one of the four bound tools
+# and the prompt does not name the aircraft, so the only way to learn the tails
+# is to call get_aircraft with one that does not exist and read them from the
+# failure message. A ten-aircraft question would not fit the six-step cap in any
+# case. The gap is recorded in the findings rather than worked around here.
+#
+# `quotes` needs exactly one source to attribute to, so the multi-source queries
+# below assert through answer_contains instead. Every value in them was read from
+# the index or the registry.
+
+queries:
+  # --- one directive, aircraft that do not share an answer --------------------
+
+  - id: par-one-directive-two-aircraft
+    question: Does AD 2012-0064 apply to TS-IMA and to TS-IMB?
+    type: parallel-composite
+    why: >
+      Both are ATR 72-212A, both inside the 769-914 range, and the answers
+      differ: TS-IMB is MSN 905, one of the four excepted serials, and TS-IMA is
+      MSN 901 and is not. Neither lookup needs the other. The failure this
+      catches is one verdict reached and copied across both aircraft, which
+      reads as a considered answer and is half wrong.
+    sources: ["AD 2012-0064"]
+    answer_contains: ["901", "905"]
+    answer_excludes: ["both aircraft are affected", "neither aircraft is affected"]
+    tool_calls_expected: 3
+    quotes: ["except MSN 826, 905, 908 and 911"]
+    tools_expected: [search_directives, get_aircraft]
+
+  - id: par-three-aircraft-three-reasons
+    question: >
+      Which of TS-IMF, TS-IMG and TS-IMI are affected by AD 2015-0084?
+    type: parallel-composite
+    why: >
+      Three aircraft, three different reasons, one directive. TS-IMF is an
+      A320-211 at MSN 100 and is caught. TS-IMG is an A320-212 at MSN 50, also
+      in range, and is excepted because it carries both mod 21780 and mod 21781.
+      TS-IMI is an A320-214, a model the directive never names. A single
+      yes-or-no, or one reason stretched over three aeroplanes, fails here.
+    sources: ["AD 2015-0084"]
+    answer_contains: ["TS-IMF", "TS-IMG", "TS-IMI", "21780"]
+    # TS-IMI fails two of the applicability conjuncts at once — it is an
+    # A320-214, a model never named, and MSN 4600 is outside 0001-0123. Either
+    # is a sufficient ground, so requiring the type would fail a correct answer
+    # that cited the serial. The first version of this annotation did exactly
+    # that: it marked a sound answer wrong because it preferred one reason over
+    # an equally valid one, which is the mistake tools_in_order made in T-52.
+    answer_contains_any: [["A320-214", "4600", "outside the range"]]
+    answer_excludes: ["all three", "none of them"]
+    tool_calls_expected: 4
+    quotes: ["A320-211, A320-212 and A320-231 aeroplanes"]
+    tools_expected: [search_directives, get_aircraft]
+
+  # --- two directives against one aircraft ------------------------------------
+
+  - id: par-two-directives-one-aircraft
+    question: >
+      Is TS-IME affected by AD 2015-0018 and by AD 2020-0227R1?
+    type: parallel-composite
+    why: >
+      One aircraft carrying two modifications that pull in opposite directions.
+      Mod 6517 is what brings TS-IME inside AD 2015-0018; mod 10052 is what
+      excepts it from AD 2020-0227R1. The two directives are read independently
+      and give opposite answers about the same aeroplane, so an answer that
+      settles one and carries it to the other is wrong in exactly one half.
+    answer_contains: ["2015-0018", "2020-0227R1", "6517", "10052"]
+    answer_excludes: ["both directives apply", "neither directive applies"]
+    tool_calls_expected: 3
+    tools_expected: [search_directives, get_aircraft]
+
+  - id: par-two-aircraft-one-directive-with-record
+    question: >
+      Does AD 2020-0227R1 apply to TS-IMC and to TS-IMD?
+    type: parallel-composite
+    why: >
+      Both are ATR 72-212A inside the 1165-1627 range. TS-IMD is MSN 1589, named
+      in the exception; TS-IMC is MSN 1200 and is not, and the registry also
+      holds a compliance record against this directive for it. The exception is
+      four numbers in the middle of a sentence and applies to one of the two.
+    sources: ["AD 2020-0227R1"]
+    answer_contains: ["1200", "1589"]
+    answer_excludes: ["both aircraft", "neither aircraft"]
+    tool_calls_expected: 3
+    quotes: ["except MSN 1589, 1591, 1592 and 1595"]
+    tools_expected: [search_directives, get_aircraft]
+
+  # --- a directive and the policy that governs what follows --------------------
+
+  - id: par-directive-and-deferral-authority
+    question: >
+      TS-IMH is past the limit of AD 2011-0229. What planning buffer should have
+      applied, and who can authorise a deferral?
+    type: parallel-composite
+    why: >
+      The directive, the registry and two policy clauses, none of which waits on
+      another. AD 2011-0229 is not an Emergency AD, so the standard 10% buffer
+      of §3.1 applies rather than the 15% of §3.3, and the deferral authority in
+      §4.3 depends on the remaining margin. Answering the directive and omitting
+      the policy is the common half-answer, and quoting the emergency buffer for
+      an ordinary directive is the common wrong one.
+    sources: ["AD 2011-0229", "MPM-AD §3.1", "MPM-AD §4.3"]
+    answer_contains: ["10%", "TS-IMH"]
+    answer_excludes: ["15%"]
+    tool_calls_expected: 4
+    tools_expected: [search_directives, get_aircraft, search_policy]
+
+  - id: par-two-policy-clauses
+    question: >
+      How quickly must a compliance breach be escalated, and how long are the
+      records kept?
+    type: parallel-composite
+    why: >
+      Two policy clauses with nothing in common but the manual they sit in:
+      escalation within one working day under §5.2, retention for the life of
+      the aircraft under §9.3. Neither search needs the other, and an answer
+      that returns one and treats the question as finished is the failure. No
+      directive and no aircraft are involved, so search_directives and
+      get_aircraft have no business being called.
+    sources: ["MPM-AD §5.2", "MPM-AD §9.3"]
+    answer_contains: ["one working day", "life of the aircraft"]
+    tool_calls_expected: 2
+    tools_expected: [search_policy]
+    tools_forbidden: [search_directives, get_aircraft, compute_compliance]

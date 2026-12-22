@@ -37,6 +37,10 @@ TAIL_NUMBER = re.compile(r"\b(TS-[A-Z]{3})\b")
 # here: it consumes what the other two return.
 SELF_CONTAINED_LOOKUPS = {"get_aircraft", "search_directives", "search_policy"}
 
+# The default step cap is 6 (Settings.max_steps), and the last turn is the
+# answer, so a correct run has five calls to work in.
+MAX_TOOL_CALLS = 5
+
 
 def _without_revision(number: str) -> str:
     """2017-0098R1 and 2017-0098R2 are revisions of one directive."""
@@ -142,6 +146,18 @@ def _validate_one(a: Annotation, corpus: Corpus) -> list[Problem]:
     for tool in [*a.tools_expected, *a.tools_forbidden]:
         if tool not in KNOWN_TOOLS:
             wrong("tools", f"no tool called {tool!r}")
+
+    # A correct run has to leave the model a turn to answer in, so the calls it
+    # makes must fit inside the step cap with one to spare.
+    if a.tool_calls_expected:
+        if a.tool_calls_expected < len(set(a.tools_expected)):
+            wrong("tool_calls_expected",
+                  f"{a.tool_calls_expected} calls cannot cover "
+                  f"{len(set(a.tools_expected))} different tools")
+        if a.tool_calls_expected > MAX_TOOL_CALLS:
+            wrong("tool_calls_expected",
+                  f"{a.tool_calls_expected} calls will not fit the step cap; "
+                  f"at most {MAX_TOOL_CALLS} leave a turn to answer in")
 
     if a.tools_in_order and len(a.tools_expected) < 2:
         wrong("tools_in_order", "order matters only with two or more tools")
