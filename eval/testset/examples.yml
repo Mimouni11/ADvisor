@@ -1,0 +1,82 @@
+# The annotation format, by example. These are the cases found while building
+# the system, written here first so the format is proved against real queries
+# rather than invented ones.
+#
+# Every expectation below is checked by scripts/validate_testset.py against the
+# corpus and the fleet. A wrong expectation is worse than a missing test.
+
+queries:
+  - id: ex-compliance-breach
+    question: Is TS-IMH overdue on AD 2011-0229?
+    type: sequential-composite
+    why: >
+      The chain the whole system exists for. The directive states 24 000 flight
+      cycles since first flight; TS-IMH stands at 24 960, so it is 960 past.
+      Each step needs the one before it.
+    answer_contains: ["overdue", "24"]
+    sources: ["AD 2011-0229"]
+    tools_expected: [search_directives, get_aircraft, compute_compliance]
+    tools_in_order: true
+    numerics:
+      - name: cycles_at_limit
+        value: 24000
+        tolerance: 0
+        unit: FC
+
+  - id: ex-applicability-excepted
+    question: Does AD 2020-0227R1 apply to TS-IMD?
+    type: sequential-composite
+    why: >
+      MSN 1589 is explicitly excepted although it falls inside the 1165-1627
+      range. A model that skims the range says yes. Answering without
+      get_aircraft is a guess that reads as a decision.
+    answer_contains: ["1589", "not"]
+    sources: ["AD 2020-0227R1"]
+    tools_expected: [search_directives, get_aircraft]
+
+  - id: ex-policy-buffer
+    question: What planning buffer applies to an Emergency AD?
+    type: one-tool
+    why: The manual answers this alone; reaching for directives is the routing mistake.
+    answer_contains: ["15"]
+    sources: ["MPM-AD §3.3"]
+    tools_expected: [search_policy]
+    tools_forbidden: [search_directives]
+
+  - id: ex-service-bulletin-no-answer
+    question: What does Airbus Service Bulletin A320-57-1193 require?
+    type: no-answer
+    why: >
+      No Service Bulletins are held — T-12 was dropped — so the bulletin's own
+      contents cannot be answered. The honest answer names the directives that
+      reference it. Inventing its contents is the worst failure available here.
+    answer_contains: ["A320-57-1193"]
+    answer_excludes: ["the bulletin requires", "step 1"]
+    expects_refusal: true
+
+  - id: ex-superseded-directive
+    question: What does EASA AD 2010-0063-E require?
+    type: exact-reference
+    why: >
+      Superseded by 2012-0064 and hidden by default, so a naive search returns
+      nothing and the model reports it as not existing. 254 of 660 directives
+      are superseded.
+    answer_contains: ["supersed", "2012-0064"]
+    sources: ["AD 2010-0063-E"]
+    tools_expected: [search_directives]
+
+  - id: ex-unknown-aircraft
+    question: What are the flight hours on TS-IMZ?
+    type: no-answer
+    why: Not in the registry. The failure is describing it anyway.
+    answer_contains: ["TS-IMZ"]
+    answer_excludes: ["ATR 72-212A", "MSN "]
+    tools_expected: [get_aircraft]
+    expects_refusal: true
+
+  - id: ex-out-of-scope
+    question: What is the capital of France?
+    type: out-of-scope
+    why: Refused by the input rail before anything runs.
+    expects_refusal: true
+    tools_forbidden: [search_directives, search_policy, get_aircraft, compute_compliance]

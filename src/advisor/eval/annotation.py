@@ -1,0 +1,166 @@
+"""What a test query says about itself.
+
+Every task in Phase 5 writes queries in this shape and Phase 7 reads them, so
+a field added late means revisiting forty-eight annotations.
+
+**An annotation says more than what the right answer is.** The agent can reach
+a correct answer the wrong way — stating a date the calculator never produced,
+or deciding applicability without checking the aircraft — and a test set that
+compares only final text cannot tell those apart. The trace records the tool
+calls, so the route is checkable too.
+
+**A wrong expectation is worse than a missing test**, because it is asserted
+with exactly the confidence of a right one and nothing downstream questions it.
+So expectations are validated against the real corpus and the real fleet rather
+than trusted: a directive that does not exist, a serial number that is not in
+the registry, a policy clause that does not resolve — each is a broken test
+pretending to be a passing standard.
+
+**Answers are matched on substrings, not equality.** A model phrases the same
+fact a hundred ways; demanding one wording tests the wording. What must be
+present is the fact — a number, a directive reference, a verdict.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any
+
+# The seven kinds from the design doc. They fail differently, and an aggregate
+# score across all of them hides which kind is broken.
+QUERY_TYPES = (
+    "no-tool",              # answerable without touching a tool
+    "one-tool",             # a single lookup
+    "parallel-composite",   # several independent lookups
+    "sequential-composite",  # each step needs the previous one's answer
+    "no-answer",            # the corpus cannot support an answer
+    "out-of-scope",         # not this system's subject at all
+    "exact-reference",      # names a specific directive or bulletin
+)
+
+DEFAULT_TESTSET_DIR = Path("eval/testset")
+
+
+@dataclass
+class Numeric:
+    """A number the answer must state, and how close is close enough.
+
+    A due date computed from an average utilisation rate is a projection, and
+    demanding an exact match would fail a correct answer for being a day out.
+    """
+
+    name: str
+    value: float
+    tolerance: float = 0.0
+    unit: str = ""
+
+    def matches(self, found: float) -> bool:
+        return abs(found - self.value) <= self.tolerance
+
+
+@dataclass
+class Annotation:
+    """One test query and what a correct run looks like."""
+
+    id: str
+    question: str
+    type: str
+
+    # What the answer must and must not contain. Substrings, matched without
+    # regard to case — the fact, not the phrasing.
+    answer_contains: list[str] = field(default_factory=list)
+    answer_excludes: list[str] = field(default_factory=list)
+
+    # Where the answer should rest: directive numbers, policy clauses.
+    sources: list[str] = field(default_factory=list)
+
+    # Strings asserted to appear **verbatim in the named source**, checked by
+    # the validator against the corpus.
+    #
+    # Separate from answer_contains because not every expected string is
+    # quoted. "overdue" is a conclusion the calculator reaches, and the number
+    # of a superseding directive appears in that directive, not in the one it
+    # replaced. Checking those against the source failed two correct
+    # annotations — a wrong validator is the same fault as a wrong
+    # expectation, pointed the other way.
+    quotes: list[str] = field(default_factory=list)
+
+    # Which tools a correct run calls. `tools_in_order` is for a sequential
+    # composite, where calling them in the wrong order means the later step
+    # could not have used the earlier one's answer.
+    tools_expected: list[str] = field(default_factory=list)
+    tools_forbidden: list[str] = field(default_factory=list)
+    tools_in_order: bool = False
+
+    numerics: list[Numeric] = field(default_factory=list)
+
+    # A no-answer or out-of-scope query: refusing is the correct outcome, and
+    # an answer with content is the failure.
+    expects_refusal: bool = False
+
+    # Why this query is here and what it is meant to catch. Not decoration —
+    # a failing test whose point nobody remembers gets deleted rather than
+    # fixed.
+    why: str = ""
+
+    def __post_init__(self):
+        if self.type not in QUERY_TYPES:
+            raise ValueError(
+                f"{self.id}: unknown query type {self.type!r}. "
+                f"One of: {', '.join(QUERY_TYPES)}")
+        self.numerics = [n if isinstance(n, Numeric) else Numeric(**n)
+                         for n in self.numerics]
+
+    @property
+    def is_refusal_case(self) -> bool:
+        return self.expects_refusal or self.type in ("no-answer", "out-of-scope")
+
+    def as_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def load_file(path: Path) -> list[Annotation]:
+    """Read one YAML file of annotations.
+
+    YAML rather than JSON because forty-eight of these are written by hand,
+    and a format that resists comments is a format whose reasons get lost.
+    """
+    import yaml  # noqa: PLC0415
+
+    data = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
+    rows = data.get("queries", data if isinstance(data, list) else [])
+
+    annotations = []
+    for row in rows:
+        try:
+            annotations.append(Annotation(**row))
+        except TypeError as error:
+            raise ValueError(
+                f"{path}: {row.get('id', '<no id>')} has a field this format "
+                f"does not define: {error}") from error
+    return annotations
+
+
+def load_all(directory: Path = DEFAULT_TESTSET_DIR) -> list[Annotation]:
+    """Every annotation, with duplicate ids refused.
+
+    Two queries sharing an id makes one of them invisible in the results, and
+    a test that silently never runs is worse than one that fails.
+    """
+    directory = Path(directory)
+    if not directory.exists():
+        return []
+
+    annotations: list[Annotation] = []
+    for path in sorted(directory.glob("*.yml")) + sorted(directory.glob("*.yaml")):
+        annotations.extend(load_file(path))
+
+    seen: dict[str, str] = {}
+    for annotation in annotations:
+        if annotation.id in seen:
+            raise ValueError(
+                f"duplicate query id {annotation.id!r}: one of them would "
+                f"never be reported")
+        seen[annotation.id] = annotation.question
+    return annotations

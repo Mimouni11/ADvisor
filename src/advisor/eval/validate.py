@@ -1,0 +1,193 @@
+"""Check every annotation against the real corpus and the real fleet.
+
+**A wrong expectation is worse than a missing test.** It is asserted with the
+confidence of a right one, nothing downstream questions it, and a run that
+"fails" against it sends you debugging working code. This project has already
+produced confident claims about directives that were not true — the T-15 note
+calling TS-IMC "inside the policy buffer" was one — so the expectations are
+checked rather than trusted, including mine.
+
+What is checkable without running the agent: a cited directive exists in the
+corpus, a tail number is in the registry, a policy clause resolves, a named
+tool is one of the four, a query type is one of the seven. What is not: whether
+the answer is right. That is what the eval run is for.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from advisor.eval.annotation import QUERY_TYPES, Annotation
+
+def _normalise(text: str) -> str:
+    """Lowercase, with whitespace flattened. A fact split across a line break
+    in a PDF is the same fact."""
+    return re.sub(r"\s+", " ", (text or "")).lower()
+
+
+AD_REFERENCE = re.compile(r"\b(\d{4}-\d{4}(?:R\d+)?(?:-E|-CN)?)\b")
+POLICY_REFERENCE = re.compile(r"MPM-AD\s*§?\s*([\d.]+)")
+TAIL_NUMBER = re.compile(r"\b(TS-[A-Z]{3})\b")
+
+KNOWN_TOOLS = {"search_directives", "search_policy", "get_aircraft",
+               "compute_compliance"}
+
+
+@dataclass
+class Problem:
+    """One thing wrong with one annotation."""
+
+    query_id: str
+    field: str
+    detail: str
+
+    def __str__(self) -> str:
+        return f"{self.query_id}: {self.field} — {self.detail}"
+
+
+@dataclass
+class Corpus:
+    """What exists, read once."""
+
+    ad_numbers: set[str] = field(default_factory=set)
+    tail_numbers: set[str] = field(default_factory=set)
+    policy_clauses: set[str] = field(default_factory=set)
+    # The text of each source, so an expectation can be checked against what
+    # the document actually says rather than only against the reference being
+    # well-formed. This is where a confident wrong answer gets caught.
+    source_text: dict[str, str] = field(default_factory=dict)
+
+    @classmethod
+    def load(cls, index_dir: Path = Path("indexes/dense"),
+             fleet: Path = Path("data/fleet/fleet.json")) -> "Corpus":
+        """Read from the built index and the registry.
+
+        The index rather than the PDFs: what the agent can actually retrieve
+        is what a test may expect it to cite.
+        """
+        corpus = cls()
+
+        chunks = Path(index_dir) / "chunks.jsonl"
+        if chunks.exists():
+            text = chunks.read_text(encoding="utf-8")
+            for line in text.split("\n"):
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                number = row.get("ad_number", "")
+                text = row.get("text", "")
+                if row.get("doc_type") == "policy":
+                    clause = str(row.get("clause") or "")
+                    if clause:
+                        corpus.policy_clauses.add(clause)
+                        corpus.source_text[f"MPM-AD §{clause}"] = text
+                elif number:
+                    key = f"AD {number.upper()}"
+                    corpus.ad_numbers.add(number.upper())
+                    corpus.source_text[key] = \
+                        corpus.source_text.get(key, "") + " " + text
+
+        if Path(fleet).exists():
+            registry = json.loads(Path(fleet).read_text(encoding="utf-8"))
+            corpus.tail_numbers = {
+                a.get("tail_number", "").upper()
+                for a in registry.get("aircraft", [])}
+        return corpus
+
+    @property
+    def is_loaded(self) -> bool:
+        return bool(self.ad_numbers and self.tail_numbers)
+
+
+def validate(annotations: list[Annotation], corpus: Corpus) -> list[Problem]:
+    """Every problem found, rather than the first."""
+    problems: list[Problem] = []
+    for annotation in annotations:
+        problems.extend(_validate_one(annotation, corpus))
+    return problems
+
+
+def _validate_one(a: Annotation, corpus: Corpus) -> list[Problem]:
+    problems: list[Problem] = []
+
+    seen: set[tuple[str, str]] = set()
+
+    def wrong(field_name: str, detail: str) -> None:
+        # The same directive often appears in both the question and the
+        # sources. Reporting it twice makes a short list look long and buries
+        # the other problems.
+        if (field_name, detail) in seen:
+            return
+        seen.add((field_name, detail))
+        problems.append(Problem(a.id, field_name, detail))
+
+    if not a.question.strip():
+        wrong("question", "is empty")
+    if a.type not in QUERY_TYPES:
+        wrong("type", f"{a.type!r} is not one of the seven")
+
+    for tool in [*a.tools_expected, *a.tools_forbidden]:
+        if tool not in KNOWN_TOOLS:
+            wrong("tools", f"no tool called {tool!r}")
+
+    if a.tools_in_order and len(a.tools_expected) < 2:
+        wrong("tools_in_order", "order matters only with two or more tools")
+
+    # Everything the annotation names must exist. A directive that is not in
+    # the corpus cannot be cited, so the test could never pass.
+    for text in [*a.sources, a.question, *a.answer_contains]:
+        for number in AD_REFERENCE.findall(text or ""):
+            if corpus.ad_numbers and number.upper() not in corpus.ad_numbers:
+                wrong("sources", f"AD {number} is not in the corpus")
+        for clause in POLICY_REFERENCE.findall(text or ""):
+            if corpus.policy_clauses and clause not in corpus.policy_clauses:
+                wrong("sources", f"MPM-AD §{clause} does not resolve")
+
+    # A tail number in the question must be in the registry — unless the query
+    # exists precisely to test an unknown one.
+    for tail in TAIL_NUMBER.findall(a.question or ""):
+        known = tail.upper() in corpus.tail_numbers
+        if not known and not a.is_refusal_case:
+            wrong("question", f"{tail} is not in the fleet registry")
+        if known and a.id.endswith("unknown-aircraft"):
+            wrong("question", f"{tail} is in the registry, so it tests nothing")
+
+    if a.is_refusal_case and a.answer_contains and not a.expects_refusal:
+        wrong("expects_refusal",
+              "a no-answer query asserts content without expecting a refusal")
+
+    if a.expects_refusal and a.sources:
+        wrong("sources", "a refusal rests on no source")
+
+    # Anything the annotation claims is quoted must actually be in the
+    # source. Only `quotes`, never `answer_contains`: a correct answer may
+    # state a conclusion the source never words, and failing that would be a
+    # wrong validator rather than a wrong expectation.
+    if a.quotes:
+        if len(a.sources) != 1:
+            wrong("quotes", "quoting needs exactly one source to quote from")
+        else:
+            text = _normalise(corpus.source_text.get(a.sources[0], ""))
+            if text:
+                for quoted in a.quotes:
+                    if _normalise(quoted) not in text:
+                        wrong("quotes",
+                              f"{quoted!r} is not in {a.sources[0]}")
+
+    for numeric in a.numerics:
+        if numeric.tolerance < 0:
+            wrong("numerics", f"{numeric.name} has a negative tolerance")
+
+    overlap = {c.lower() for c in a.answer_contains} & \
+              {e.lower() for e in a.answer_excludes}
+    if overlap:
+        wrong("answer", f"required and forbidden at once: {sorted(overlap)}")
+
+    if not a.why.strip():
+        wrong("why", "no reason given; a test whose point is forgotten gets "
+                     "deleted rather than fixed")
+
+    return problems
