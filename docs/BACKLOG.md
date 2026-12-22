@@ -725,6 +725,10 @@ and a correct refusal is a correct outcome rather than something going wrong.
 model call — the model refuses correctly on its own without it. The value is that the
 refusal is deterministic and free, not that it prevents a wrong answer.
 
+**Reopened by T-52.** The rail was refusing real questions about six of the ten aircraft in
+the fleet — it classified on which identifier the question named rather than on what the
+question was about. See the T-52 findings.
+
 ### T-44 findings
 
 **Separating provider time from local time paid off on the first real trace.** A run that
@@ -963,7 +967,7 @@ run in parallel with corpus collection while Phase 1 is blocked.
 |----|------|------|------------|--------|
 | T-50 | Annotation format: type, expected answer, expected sources, expected tool sequence, numeric tolerance | S | — | done |
 | T-51 | 16 one-tool queries | M | T-15, T-10 | done |
-| T-52 | 10 sequential composite queries — built on **exemption-only SBs** (shortlist ranks 1–13); applicability comes from the AD text | M | T-15, T-11 | todo |
+| T-52 | 10 sequential composite queries. **Corrected:** not built on exemption-only SBs — none of the thirteen is embodied anywhere in the fleet, so "exempt because the SB is embodied" does not exist as a case. Built instead on group membership, applicability *by* mod, and exception by mod or MSN | M | T-15, T-11 | done |
 | T-53 | 6 no-answer queries — non-applicable AD, aircraft not in fleet, plus **1–2 gap SBs** from `sb_gaps.csv` ("what does SB X require?" → the corpus does not say) | S | T-15, T-11 | todo |
 | T-54 | 6 exact-reference queries — **described SBs** (shortlist ranks 14–25), the A320 near-identical pairs (`A320-57-1186`/`1187`, `A320-25-1557`/`25A1555`), and AD revisions R1 vs R2. **From T-23b:** an SB has no chunk of its own in this corpus, so "what does SB X require?" must be scored as a no-answer naming the ADs that reference it, not as a retrieval failure | S | T-11 | todo |
 | T-55 | 6 parallel composite queries | S | T-13, T-15 | todo |
@@ -1013,6 +1017,84 @@ the runner.
 **State:** 23 annotations, 0 problems — 17 one-tool, 2 sequential-composite, 2 no-answer,
 1 exact-reference, 1 out-of-scope. Every value was read from the index or `fleet.json`
 rather than written from memory.
+
+
+### T-52 findings
+
+**The task's premise was wrong, and checking it was the work.** T-52 was specified as ten
+queries built on the exemption-only service bulletins at shortlist ranks 1-13, where
+"applicability turns on embodiment". Not one of those thirteen bulletins is embodied on any
+aircraft in the fleet. The only embodied bulletins anywhere are ATR72-26-1027 and
+A320-57-1193, neither of which is on the shortlist, so "the AD does not apply because the
+exempting bulletin is embodied" is not a case that can be written at all. Reading the
+registry against the shortlist before writing anything is what caught it; writing the
+queries first would have produced ten plausible fictions.
+
+What replaced it is better material: an AD that applies to a whole type and then splits
+aircraft into groups by mod or bulletin, applicability granted *by* a mod rather than
+removed by one, and exception by mod or by serial number. All thirteen shortlist bulletins
+are ATR, so A320 coverage comes from the mod-based exception and the type discriminator.
+
+**The best case in the set is the one where the aircraft did the work and never owed it.**
+TS-IMA has SB ATR72-26-1027 embodied — the very bulletin AD 2014-0144R1 mandates — and the
+AD still does not apply, because it reaches MSN 988-989, 993-1000 and 1020-1142 and TS-IMA
+is MSN 901. "Already complied" and "never applicable" are different answers, and only one
+is true.
+
+**The rail was refusing six of the ten aircraft.** The first real run of these queries was
+refused outright, and not by the agent: the input rail classified "Does AD 2015-0084 apply
+to TS-IMG?" as out of scope while allowing the identical question about TS-IMA. Holding the
+directive fixed and changing only the tail flipped the verdict, which is the whole
+diagnosis. `embeddings_only` embeds the entire message, a rare token dominates a short
+question's vector, and only four of the ten tails appeared in the intent examples. Six
+aircraft were unaskable and an eleventh would have joined them silently.
+
+Identifiers are now rewritten to the placeholders the examples use before the rail
+classifies, so the rail judges the shape and subject of a question rather than its
+vocabulary; the agent still receives the question exactly as asked. The examples were
+rewritten to the same placeholders, because comparing a generalised question against a
+literal one is not a like-for-like comparison. 8 templates across 10 tails went from 46/80
+allowed to 80/80, with all ten out-of-scope probes still refused.
+
+Three things were deliberately left literal, each verified rather than assumed: service
+bulletin references, because unseen bulletin numbers already classified correctly and
+rewriting them would have removed a signal that worked; MSN ranges, because 1020-1142 is a
+range of serials and not a directive, which is why the year is pinned to 19xx/20xx; and
+unknown tails, because reporting an aircraft that is not in the fleet is the agent's job
+and not the rail's. Registrations are matched in capitals only — a case-insensitive pattern
+swallows "de-ice" and "re-read", and "de-ice" is aviation vocabulary.
+
+**One existing test broke, and it was right to.** "What does Boeing 737 AD 2020-1234
+require" had been refused because 2020-1234 was an unfamiliar number — the same accident
+that was refusing real questions about this fleet. It passed for the wrong reason. Another
+manufacturer's aeroplane is out of subject and must be refused on that, so the out-of-scope
+examples now name other types.
+
+**`tools_in_order` was asserted on all ten queries and was wrong on all ten.** The agent
+read the directive first and the aircraft second, answered both test questions correctly
+and with the correct reasoning, and every one of these annotations would have marked it
+failed. The field means that a later call could not have been made without an earlier
+answer; each of these questions names both the directive and the tail, so both lookups are
+fully specified from the question and either sequence reaches the same place. The
+dependency here is in the reasoning, not in the arguments. The validator now refuses the
+assertion when the question names both.
+
+**That check's first version was wrong too, in the opposite direction.** It immediately
+flagged `ex-compliance-breach`, where the order is real: compute_compliance consumes the
+registry's counters and the directive's interval, so it comes last however the question is
+phrased. The rule now fires only when every expected tool is a self-contained lookup. Three
+times in this task a check produced a false positive before it produced a true one, which is
+the argument for testing an expectation in both directions — that it fires when it should
+and stays quiet when it should not. Both directions are now tested.
+
+**A mistyped top-level key made a whole file of tests invisible.** Writing `annotations:`
+instead of `queries:` returned an empty list and no error, so the ten new queries simply
+were not there and the suite still reported green. That is the same silent-skip failure
+duplicate ids are refused for. The loader now refuses a file with no `queries` key and names
+the keys it found; the test written for that then caught a second bug, where `queries:` with
+nothing under it yielded None rather than an empty list.
+
+**State:** 33 annotations, 0 problems. 457 tests.
 
 
 ## Phase 6 — Model selection
@@ -1102,12 +1184,17 @@ model rather than asserted, a trace of everything it did, an input rail refusing
 out of subject before anything runs, and an output rail checking the answer against the run
 that produced it.
 
-**Phase 5 has started.** T-50 and T-51 are done: the annotation format, a validator that
-checks every expectation against the real index and fleet rather than only against itself,
-and the first 16 one-tool queries. 23 annotations, 0 problems. The remaining five tasks are
-not all the same shape — T-52 and T-54 need real digging through the SB shortlist to find
-cases where applicability genuinely turns on embodiment, and that research is the work; the
-YAML is the easy part. T-23b now
+**Phase 5 has started.** T-50, T-51 and T-52 are done: the annotation format, a validator
+that checks every expectation against the real index and fleet rather than only against
+itself, 16 one-tool queries and 10 sequential composites. 33 annotations, 0 problems.
+
+T-52 confirmed that the research is the work, not the YAML. Its stated premise — queries
+built on the exemption-only bulletins — turned out to be unbuildable, because none of those
+bulletins is embodied anywhere in the fleet; and the first real run of the queries was
+refused by the input rail, which was blocking questions about six of the ten aircraft. The
+test set found a product bug on first contact, which is what it is for. T-54 reaches into
+the same shortlist and should expect the same: check the premise against the registry and
+the index before writing anything. T-23b now
 is re-scoped: the cross-encoder turned out to promote identifier matches rather than bury
 them, so the pin is insurance and the pool width did most of the work the injection was
 meant to do. See the T-24b findings.
