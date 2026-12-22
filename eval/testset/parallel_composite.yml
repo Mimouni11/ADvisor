@@ -45,7 +45,14 @@ queries:
       TS-IMI is an A320-214, a model the directive never names. A single
       yes-or-no, or one reason stretched over three aeroplanes, fails here.
     sources: ["AD 2015-0084"]
-    answer_contains: ["TS-IMF", "TS-IMG", "TS-IMI", "21780", "A320-214"]
+    answer_contains: ["TS-IMF", "TS-IMG", "TS-IMI", "21780"]
+    # TS-IMI fails two of the applicability conjuncts at once — it is an
+    # A320-214, a model never named, and MSN 4600 is outside 0001-0123. Either
+    # is a sufficient ground, so requiring the type would fail a correct answer
+    # that cited the serial. The first version of this annotation did exactly
+    # that: it marked a sound answer wrong because it preferred one reason over
+    # an equally valid one, which is the mistake tools_in_order made in T-52.
+    answer_contains_any: [["A320-214", "4600", "outside the range"]]
     answer_excludes: ["all three", "none of them"]
     tool_calls_expected: 4
     quotes: ["A320-211, A320-212 and A320-231 aeroplanes"]
