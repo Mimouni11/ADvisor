@@ -25,11 +25,52 @@ neither.
 from __future__ import annotations
 
 import logging
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 CONFIG_DIR = Path(__file__).parent / "config"
+
+# Identifiers are rewritten to placeholders before the rail classifies.
+#
+# `embeddings_only` embeds the whole message, and in a short question a rare
+# token dominates the vector. Only four of the ten tails in the fleet appeared
+# in the intent examples, so "does AD X apply to TS-IMG?" fell below the
+# threshold and was refused while the same question about TS-IMA passed. Six
+# aircraft were unaskable, and an eleventh aircraft would have been added
+# silently unaskable.
+#
+# Generalising means the rail judges the shape and subject of the question
+# rather than its vocabulary, and a fleet or corpus that grows needs no change
+# here. The agent still receives the question exactly as it was asked: only the
+# copy handed to the classifier is rewritten.
+AIRCRAFT = "this aircraft"
+DIRECTIVE = "this directive"
+
+# Registrations are written in capitals. A case-insensitive pattern would also
+# swallow ordinary hyphenated words — "de-ice" and "re-read" both fit
+# one-or-two letters, hyphen, three-or-four letters, and "de-ice" is aviation
+# vocabulary.
+TAIL_NUMBER = re.compile(r"\b[A-Z]{1,2}-[A-Z]{3,4}\b")
+
+# The year is pinned to 19xx/20xx so that an MSN range such as "1020-1142" is
+# not mistaken for a directive number. Trailing R1 and -E are part of the
+# number, as in 2020-0227R1 and 2010-0063-E. Service bulletin references
+# (A320-57-1193, ATR72-92-1051) do not match and are deliberately left alone:
+# unseen bulletin numbers already classify correctly, so rewriting them would
+# remove a signal that works.
+AD_NUMBER = re.compile(
+    r"\b(?:AD\s+)?(?:19|20)\d{2}-\d{3,4}(?:R\d+)?(?:-E)?\b")
+
+
+def generalise(question: str) -> str:
+    """Replace tail and directive numbers with the placeholders the intent
+    examples use, so the classification does not turn on which identifier the
+    question happens to name."""
+    text = TAIL_NUMBER.sub(AIRCRAFT, question or "")
+    text = AD_NUMBER.sub(DIRECTIVE, text)
+    return re.sub(r"\s+", " ", text).strip()
 
 REFUSAL = (
     "I only answer questions about EASA Airworthiness Directives for the "
@@ -58,6 +99,7 @@ class RailDecision:
     intent: str = ""
     seconds: float = 0.0
     message: str = ""           # the refusal, when it refused
+    classified: str = ""        # the generalised text the rail actually judged
 
     @property
     def refused(self) -> bool:
@@ -109,24 +151,28 @@ class InputRail:
             return RailDecision(allowed=False, intent="empty",
                                 message="No question was asked.")
 
+        asked = generalise(question)
         started = time.time()
         try:
             reply = self.rails.generate(
-                messages=[{"role": "user", "content": question}])
+                messages=[{"role": "user", "content": asked}])
         except Exception as error:                      # noqa: BLE001
             # A rail that cannot decide must not block the question. Refusing
             # on a rail failure would turn a bug in the rail into the system
             # claiming it does not cover its own subject.
             return RailDecision(allowed=True, intent="rail_failed",
                                 seconds=round(time.time() - started, 3),
+                                classified=asked,
                                 message=f"{type(error).__name__}: {error}")
 
         elapsed = round(time.time() - started, 3)
         content = str((reply or {}).get("content", ""))
 
         if SENTINEL in content:
-            return RailDecision(allowed=True, intent="in scope", seconds=elapsed)
+            return RailDecision(allowed=True, intent="in scope",
+                                seconds=elapsed, classified=asked)
         return RailDecision(allowed=False, intent=OUT_OF_SCOPE, seconds=elapsed,
+                            classified=asked,
                             message=content.strip() or REFUSAL)
 
 

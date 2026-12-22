@@ -212,3 +212,86 @@ def test_the_cases_found_while_building_are_expressed(annotations):
                  "ex-compliance-breach", "ex-superseded-directive",
                  "ex-unknown-aircraft"):
         assert case in ids, f"{case} is not in the test set"
+
+
+def test_a_file_with_the_wrong_top_level_key_is_refused(tmp_path):
+    """A mistyped key must not make a whole file of tests vanish.
+
+    This is the same fault as a duplicate id: the tests do not fail, they
+    simply never run, and the suite still reports green.
+    """
+    path = tmp_path / "typo.yml"
+    path.write_text(
+        "annotations:\n"
+        "  - id: q1\n"
+        "    question: does it apply\n"
+        "    type: one-tool\n"
+        "    why: a reason\n",
+        encoding="utf-8")
+
+    with pytest.raises(ValueError, match="no 'queries' key"):
+        load_file(path)
+
+
+def test_an_empty_file_is_not_an_error(tmp_path):
+    """A file with the key and nothing under it is legitimately empty."""
+    path = tmp_path / "empty.yml"
+    path.write_text("queries:\n", encoding="utf-8")
+    assert load_file(path) == []
+
+
+def test_an_order_cannot_be_required_when_the_question_names_both(tmp_path):
+    """`tools_in_order` asserts a later call could not have been made without
+    an earlier answer. When the question supplies both the directive and the
+    tail, both lookups are already fully specified and either sequence is
+    correct — asserting an order there fails a working system.
+
+    Ten queries carried this mistake before the check existed: the agent read
+    the directive first, answered correctly, and would have been marked wrong.
+    """
+    corpus = Corpus(ad_numbers={"2015-0084"}, tail_numbers={"TS-IMG"})
+    annotation = Annotation(
+        id="q1",
+        question="Does AD 2015-0084 apply to TS-IMG?",
+        type="sequential-composite",
+        why="a reason",
+        tools_expected=["get_aircraft", "search_directives"],
+        tools_in_order=True,
+    )
+
+    problems = validate([annotation], corpus)
+    assert any("order is free" in p.detail for p in problems), problems
+
+
+def test_an_order_is_allowed_when_the_question_names_only_the_aircraft():
+    """Here it is real: the directives to search for are not known until the
+    aircraft has been read, so the second call depends on the first."""
+    corpus = Corpus(tail_numbers={"TS-IMG"})
+    annotation = Annotation(
+        id="q2",
+        question="Which directives are still open on TS-IMG?",
+        type="sequential-composite",
+        why="a reason",
+        tools_expected=["get_aircraft", "search_directives"],
+        tools_in_order=True,
+    )
+
+    assert validate([annotation], corpus) == []
+
+
+def test_a_derived_tool_may_still_require_an_order():
+    """compute_compliance consumes the registry's counters and the directive's
+    interval, so it comes last however the question is phrased. The first
+    version of the order check flagged this correct annotation."""
+    corpus = Corpus(ad_numbers={"2011-0229"}, tail_numbers={"TS-IMH"})
+    annotation = Annotation(
+        id="q3",
+        question="Is TS-IMH overdue on AD 2011-0229?",
+        type="sequential-composite",
+        why="a reason",
+        tools_expected=["get_aircraft", "search_directives",
+                        "compute_compliance"],
+        tools_in_order=True,
+    )
+
+    assert validate([annotation], corpus) == []
