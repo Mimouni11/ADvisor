@@ -172,12 +172,22 @@ def check(answer) -> OutputDecision:
     if not text:
         return decision
 
-    # A question refused at the input rail never ran, and a declining answer
-    # asserts nothing. Neither has anything to cite.
-    if getattr(answer, "refused_by_rail", False) or is_declining(text):
-        return decision
-
     tools_used = {c.name for c in getattr(answer, "tool_calls", [])}
+
+    # A question refused at the input rail never ran. A declining answer has
+    # nothing to cite — but only when the run went looking. "My tools do not
+    # contain the full text of Service Bulletins" is a caveat inside a
+    # fully-asserted answer, not a decline, and it was switching this rail off
+    # for an answer composed entirely by the model: three paragraphs on what a
+    # directive is and what binds, no tool call behind any of it.
+    #
+    # The wording list is left as it was, erring towards recognising a
+    # decline. What changes is that wording alone no longer silences the rail
+    # when the run did nothing — the second time this phase a rail was defeated
+    # by the surface of an answer while the trace said otherwise.
+    if getattr(answer, "refused_by_rail", False) or (
+            is_declining(text) and tools_used):
+        return decision
 
     if claims_compliance(text) and "compute_compliance" not in tools_used:
         decision.violations.append("compliance_claim_without_calculation")

@@ -300,3 +300,37 @@ def test_the_unsourced_citation_reaches_the_trace():
 
     assert "citation_without_evidence" in trace.output_violations
     assert not trace.is_clean
+
+
+def test_a_caveat_inside_a_full_answer_is_not_a_decline():
+    """Found by the first eval run.
+
+    The agent answered what a directive is and what binds, in full and
+    correctly, then added "my tools do not contain the full text of Service
+    Bulletins". That phrase matched the decline wording and switched the rail
+    off for an answer with no tool call behind any of it.
+    """
+    verdict = check(Answer(
+        "An Airworthiness Directive is a mandatory requirement issued by "
+        "EASA. A Service Bulletin is issued by the manufacturer and is not "
+        "mandatory unless mandated by an AD. My tools do not contain the full "
+        "text of Service Bulletins."))
+
+    assert verdict.violations == ["no_citation"]
+
+
+def test_a_decline_after_searching_is_still_exempt():
+    """The designed no-answer behaviour: the agent looked, and said so."""
+    verdict = check(Answer(
+        "No Service Bulletins are held in this corpus.",
+        tools=["search_directives"]))
+
+    assert verdict.ok
+
+
+def test_a_rail_refusal_with_no_tools_is_still_exempt():
+    """That text came from the rail, not from a model composing an answer."""
+    verdict = check(Answer("I only answer questions about EASA Airworthiness "
+                           "Directives.", refused=True))
+
+    assert verdict.ok
