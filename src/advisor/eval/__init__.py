@@ -8,6 +8,14 @@ from advisor.eval.annotation import (
     load_all,
     load_file,
 )
+from advisor.eval.metrics import (
+    QueryMetrics,
+    Relevance,
+    read_query,
+    read_run,
+    relevance,
+    summarise,
+)
 from advisor.eval.runner import (
     Run,
     load_set,
@@ -37,6 +45,8 @@ __all__ = [
     "Corpus",
     "Numeric",
     "Problem",
+    "QueryMetrics",
+    "Relevance",
     "Run",
     "Score",
     "load_all",
@@ -44,8 +54,12 @@ __all__ = [
     "load_set",
     "new_run_directory",
     "provider_failed",
+    "read_query",
+    "read_run",
+    "relevance",
     "run",
     "score",
     "select",
+    "summarise",
     "validate",
 ]

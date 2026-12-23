@@ -256,3 +256,22 @@ def test_the_refusal_check_is_never_vacuous():
                                      tools=["search_directives"]))
 
     assert result.outcome == FAIL
+
+
+def test_an_absence_found_by_looking_settles_a_no_answer():
+    """Asked when a directive was last accomplished on an aircraft with no such
+    record, the run read the compliance history and reported what was not in
+    it. That neither declines nor denies applicability — the directive does
+    apply, and has simply never been recorded as done — and the scorer had no
+    vocabulary for it.
+    """
+    annotation = Annotation(id="q", question="x", type="no-answer", why="r",
+                            expects_refusal=True)
+    result = score(annotation, trace(
+        answer="There is no record of AD 2012-0064 being accomplished on "
+               "TS-IMA in the aircraft's compliance history. TS-IMA is MSN "
+               "901 and falls within the applicability range.",
+        tools=["get_aircraft", "search_directives"],
+        citations=["TS-IMA (fleet registry)", "AD 2012-0064, Applicability"]))
+
+    assert result.outcome == PASS

@@ -244,17 +244,24 @@ class Agent:
         # When the primary was refused, its failed attempt is recorded as its
         # own call. Otherwise one long entry is attributed to the fallback and
         # a primary that times out slowly reads as a slow fallback.
+        #
+        # Its seconds come out of the successful call's, which measured both:
+        # counting the refusal twice made the model time of a run exceed the
+        # run's own wall time, in ten of fifty-five runs. The fix for one
+        # misattribution caused another.
+        elapsed = time.time() - started
         attempt = getattr(self.model, "last_primary_failure", None)
         if attempt:
             self._model_calls.append(ModelCall(
                 step=state["steps"], model=attempt["model"],
                 seconds=attempt["seconds"], failed=attempt["error"]))
             self.model.last_primary_failure = None
+            elapsed = max(0.0, elapsed - attempt["seconds"])
 
         self._model_calls.append(ModelCall(
             step=state["steps"],
             model=self._model_used(),
-            seconds=round(time.time() - started, 3),
+            seconds=round(elapsed, 3),
             tool_calls_requested=[c.get("name", "")
                                   for c in (getattr(reply, "tool_calls", None) or [])],
             finish_reason=finish_reason_of(reply),
@@ -327,6 +334,13 @@ class Agent:
 
         self._calls: list[ToolCallRecord] = []
         self._model_calls: list[ModelCall] = []
+
+        # A question is a run. Whether the fallback answered is a fact about
+        # this question, and the wrapper kept it across all of them.
+        start_run = getattr(self.model, "start_run", None)
+        if callable(start_run):
+            start_run()
+
         started = time.time()
 
         if self.input_rail is not None:

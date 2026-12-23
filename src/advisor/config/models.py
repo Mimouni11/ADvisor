@@ -80,9 +80,25 @@ class WithFallback:
         self._fallback = None           # rebuilt with the same tools on demand
         return self
 
+    def start_run(self) -> None:
+        """Forget the last question.
+
+        `used_fallback` answers "did the fallback answer *this* run", and it was
+        set once and never cleared: one agent serves every query of an
+        evaluation, so the first outage marked every later query as
+        fallback-answered and attributed its tokens to the wrong model.
+        """
+        self.used_fallback = False
+        self.last_primary_failure = None
+
     def invoke(self, *args, **kwargs):
         import time  # noqa: PLC0415
 
+        # Only ever hold this attempt's failure. When both models refuse, the
+        # caller re-raises without reading the record, and the next question
+        # inherited it — a stale 90-second timeout charged to a run that took
+        # three seconds.
+        self.last_primary_failure = None
         started = time.time()
         try:
             return self._primary.invoke(*args, **kwargs)

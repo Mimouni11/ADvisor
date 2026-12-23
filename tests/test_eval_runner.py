@@ -211,3 +211,58 @@ def test_a_failure_is_kept_unless_the_cause_was_fixed(tmp_path):
 
     assert sorted(already_done(tmp_path)) == ["q1", "q2"]
     assert sorted(already_done(tmp_path, retry_failures=True)) == ["q2"]
+
+
+def test_both_one_off_loads_are_marked_cold(tmp_path):
+    """A run that opens with a refusal pays the rail's index there and
+    retrieval's models later, so one `cold` query is not enough.
+
+    Found in a run of refusals and no-tool questions: the first query showed
+    2.33 seconds of rail time against 0.01 for every other, and was counted as
+    warm because it had made no tool call.
+    """
+    from advisor.agent.trace import Trace, write_trace
+    from advisor.eval.metrics import read_run
+
+    refused = Annotation(id="oos-corporate", question="Who is the CEO of "
+                         "Airbus?", type="out-of-scope", why="r",
+                         expects_refusal=True)
+    searched = Annotation(id="one-directive-exception", question="Which ATR 72 "
+                          "serial numbers are excepted from AD 2020-0227R1?",
+                          type="one-tool", why="r")
+
+    write_trace(Trace(started_at="2026-12-23T10:00:00+00:00",
+                      question=refused.question, answer="I only answer...",
+                      refused_by_rail=True, rail_seconds=2.33),
+                tmp_path / "traces")
+    write_trace(Trace(started_at="2026-12-23T10:00:05+00:00",
+                      question=searched.question, answer="MSN 1589",
+                      tool_calls=[{"name": "search_directives",
+                                   "citations": []}]),
+                tmp_path / "traces")
+
+    queries, summary = read_run(tmp_path, annotations=[refused, searched])
+
+    assert sorted(summary["cold"]) == ["one-directive-exception",
+                                       "oos-corporate"]
+
+
+def test_a_summary_reports_traces_that_contradict_themselves(tmp_path):
+    """A run cannot wait on a model for longer than it took.
+
+    Ten of fifty-five traces said so while the loop charged a failed primary's
+    seconds twice, and nothing in the output hinted at it. The figures were
+    read and believed for an afternoon.
+    """
+    from advisor.agent.trace import Trace, write_trace
+    from advisor.eval.metrics import read_run
+
+    annotation = Annotation(id="q1", question="one", type="one-tool", why="r")
+    write_trace(Trace(started_at="2026-12-23T10:00:00+00:00",
+                      question="one", answer="an answer",
+                      seconds=3.6, model_seconds=93.0),
+                tmp_path / "traces")
+
+    _, summary = read_run(tmp_path, annotations=[annotation])
+
+    assert summary["inconsistent"] == ["q1"]

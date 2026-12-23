@@ -368,3 +368,37 @@ def test_a_refused_primary_is_timed_separately_from_the_fallback():
     failed, succeeded = answer.model_calls
     assert failed.model == "primary-x" and failed.failed
     assert succeeded.model == "fallback-y" and not succeeded.failed
+
+
+def test_the_primary_s_failed_time_is_not_charged_twice():
+    """A run cannot spend more time waiting on models than it took.
+
+    The failed primary is recorded as its own call so that a slow timeout does
+    not read as a slow fallback — and its seconds were then also inside the
+    successful call's, which had measured both. Ten of fifty-five runs reported
+    more model time than wall time.
+    """
+    import time
+
+    from advisor.agent.loop import Agent
+    from advisor.config.models import WithFallback
+    from test_loop import ScriptedModel, says
+
+    class SlowRefusal:
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def invoke(self, *args, **kwargs):
+            time.sleep(0.2)
+            raise RuntimeError("503 UNAVAILABLE")
+
+    model = WithFallback(SlowRefusal(),
+                         lambda: ScriptedModel([says("an answer")]),
+                         "primary", "fallback")
+    answer = Agent(model=model, tools=[]).ask("q")
+
+    model_seconds = sum(c.seconds for c in answer.model_calls)
+    assert model_seconds <= answer.seconds + 0.05, (
+        f"model time {model_seconds} exceeds wall time {answer.seconds}")
+    assert any(c.failed for c in answer.model_calls), \
+        "the refusal is still recorded on its own"
