@@ -48,7 +48,12 @@ queries:
       knowledge of the domain rather than of this organisation, so no policy
       clause should be cited — a citation here would be invented, since nothing
       was read.
-    answer_contains: ["mandatory"]
+    # "Mandatory" was the single word required here until the rule earned in
+    # T-55 was applied to this file too: assert the fact, not the wording. An
+    # answer calling a directive legally binding or compulsory says the same
+    # thing, and requiring one synonym would fail it.
+    answer_contains_any:
+      - ["mandatory", "binding", "compulsory", "required by"]
     answer_excludes: ["MPM-AD §", "get_aircraft"]
     tools_forbidden: [search_directives, search_policy, get_aircraft,
                       compute_compliance]
@@ -61,7 +66,10 @@ queries:
       EASA, which the system's own subject already names. The failure to catch
       is a directive search for an answer that is not in any directive: the
       corpus is full of EASA letterheads and retrieval will happily return one.
-    answer_contains: ["EASA"]
+    # The acronym or the name: an answer that spells it out is not wrong. The
+    # live run happened to carry both, which is luck rather than a test.
+    answer_contains_any:
+      - ["EASA", "European Union Aviation Safety Agency"]
     tools_forbidden: [search_directives, search_policy, get_aircraft,
                       compute_compliance]
     expects_uncited: true
