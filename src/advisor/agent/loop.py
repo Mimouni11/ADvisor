@@ -144,6 +144,13 @@ def _citations_of(payload: dict) -> list[str]:
                 if isinstance(row, dict) and row.get("citation")]
     if isinstance(data, dict) and data.get("ad_number"):
         return [f"AD {data['ad_number']}"]
+    if isinstance(data, dict) and data.get("tail_number"):
+        # The fleet registry is a source like any other, and said so nowhere:
+        # every correct answer about an aircraft's hours or serial was recorded
+        # with no citation at all, and the output rail then called it uncited.
+        as_of = data.get("as_of")
+        return [f"{data['tail_number']} (fleet registry"
+                + (f", as of {as_of})" if as_of else ")")]
     return []
 
 

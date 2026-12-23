@@ -134,9 +134,20 @@ queries:
       MSN 100, also inside 0001-0123, with nothing embodied — so the exception
       that releases TS-IMG leaves this one caught. Two aircraft, one AD,
       opposite answers, and only the registry separates them.
+
+      The first eval run failed this on the exclusion of "21780", and the
+      answer was right: it quoted the exception — "excluding those with
+      modifications 21780 and 21781 embodied" — and then established that
+      TS-IMF has neither. Naming the mods is how you show the exception does
+      not bite; forbidding them forbade the reasoning rather than the wrong
+      conclusion. The same mistake as four others in Phase 5.
+
+      What must not happen is the verdict going the other way, so the
+      exclusions are the wrong conclusions themselves. "Embodied" is left
+      alone: a correct answer says TS-IMF has not embodied them.
     sources: ["AD 2015-0084"]
     answer_contains: ["applies", "100"]
-    answer_excludes: ["21780"]
+    answer_excludes: ["does not apply", "is not applicable", "is excepted"]
     tools_expected: [get_aircraft, search_directives]
 
   # --- wrong for the right reason --------------------------------------------

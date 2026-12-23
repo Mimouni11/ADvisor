@@ -334,3 +334,65 @@ def test_a_rail_refusal_with_no_tools_is_still_exempt():
                            "Directives.", refused=True))
 
     assert verdict.ok
+
+
+# --------------------------------------------------------------------------
+# A quoted threshold is not a computed margin
+# --------------------------------------------------------------------------
+
+def test_the_authority_table_can_be_quoted_without_a_calculation():
+    """Found by the first full eval run.
+
+    §4.3 is a table of remaining-margin brackets, so reciting it necessarily
+    says "remaining margin" while claiming nothing about any aeroplane. The
+    rail drew this line for dates and not for margins, and flagged a correct
+    answer as an uncalculated compliance conclusion.
+    """
+    verdict = check(Answer(
+        "Deferrals with a remaining margin between 20% and 50% of the interval "
+        "must be authorised by the Continuing Airworthiness Manager "
+        "(MPM-AD §4.3).",
+        tools=["search_policy"], citations=["MPM-AD §4.3 (PRO-AD-020)"]))
+
+    assert verdict.ok
+
+
+def test_the_same_words_about_an_aircraft_still_need_the_calculator():
+    verdict = check(Answer(
+        "TS-IMH has a remaining margin of 12% of the interval.",
+        tools=["get_aircraft"],
+        citations=["TS-IMH (fleet registry, as of 2026-12-01)"]))
+
+    assert "compliance_claim_without_calculation" in verdict.violations
+
+
+def test_a_count_of_hours_is_a_calculation_wherever_it_appears():
+    """The manual states margins as percentages and never as counters, so no
+    clause can be quoted into these words."""
+    assert claims_compliance("2870 flight hours remaining before the limit.")
+    assert claims_compliance("There are 140 cycles remaining.")
+
+
+# --------------------------------------------------------------------------
+# The fleet registry is a source
+# --------------------------------------------------------------------------
+
+def test_an_answer_about_an_aircraft_can_cite_the_registry():
+    """It has no directive and no clause to point at. Every correct answer
+    about a serial or an hour count was being flagged uncited."""
+    verdict = check(Answer(
+        "The manufacturer serial number of TS-IMD is 1589 "
+        "(get_aircraft, TS-IMD).",
+        tools=["get_aircraft"],
+        citations=["TS-IMD (fleet registry, as of 2026-12-01)"]))
+
+    assert verdict.ok
+
+
+def test_citing_the_registry_without_reading_it_is_still_caught():
+    """Recognising the registry must not become a way to look cited for free."""
+    verdict = check(Answer(
+        "The manufacturer serial number of TS-IMD is 1589 "
+        "(get_aircraft, TS-IMD)."))
+
+    assert verdict.violations == ["citation_without_evidence"]
