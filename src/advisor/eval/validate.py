@@ -35,6 +35,11 @@ TAIL_NUMBER = re.compile(r"\b(TS-[A-Z]{3})\b")
 # Tools whose arguments come straight from the question, so calling them in
 # either order reaches the same place. compute_compliance is deliberately not
 # here: it consumes what the other two return.
+# Units a numeric may state, matching what the scorer knows how to find in an
+# answer. Anything else is unchecked, so it is refused here rather than passing
+# quietly.
+KNOWN_UNITS = {"fh", "fc", "months", "days", "%"}
+
 SELF_CONTAINED_LOOKUPS = {"get_aircraft", "search_directives", "search_policy"}
 
 # The default step cap is 6 (Settings.max_steps), and the last turn is the
@@ -288,6 +293,28 @@ def _validate_one(a: Annotation, corpus: Corpus) -> list[Problem]:
     for numeric in a.numerics:
         if numeric.tolerance < 0:
             wrong("numerics", f"{numeric.name} has a negative tolerance")
+
+        is_date = numeric.as_date is not None
+        if not is_date and numeric.as_number is None:
+            wrong("numerics",
+                  f"{numeric.name} is {numeric.value!r}, neither a count nor "
+                  f"an ISO date")
+        elif is_date and numeric.unit and numeric.unit.lower() not in \
+                ("days", "day"):
+            # A date's tolerance is in days by definition, so any other unit on
+            # one is a misunderstanding rather than a detail.
+            wrong("numerics",
+                  f"{numeric.name} is a date, so its tolerance is in days, "
+                  f"not {numeric.unit!r}")
+        elif not is_date and numeric.unit and \
+                numeric.unit.strip().lower() not in KNOWN_UNITS:
+            # An unrecognised unit is not checked against the answer at all, so
+            # the numeric would pass on the figure alone and a claim about
+            # cycles would be satisfied by the same figure in hours.
+            wrong("numerics",
+                  f"{numeric.name} has unit {numeric.unit!r}, which is not "
+                  f"checked against the answer; use one of "
+                  f"{', '.join(sorted(KNOWN_UNITS))}")
 
     overlap = {c.lower() for c in a.answer_contains} & \
               {e.lower() for e in a.answer_excludes}

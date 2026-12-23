@@ -24,6 +24,7 @@ present is the fact — a number, a directive reference, a verdict.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -48,15 +49,53 @@ class Numeric:
 
     A due date computed from an average utilisation rate is a projection, and
     demanding an exact match would fail a correct answer for being a day out.
+
+    The value is a count or an ISO date. A date was the case this was written
+    for and the one it could not hold: `value` was a float, so the only
+    tolerant number in the system had no way to be stated. For a date the
+    tolerance is in days.
     """
 
     name: str
-    value: float
+    value: float | str
     tolerance: float = 0.0
     unit: str = ""
 
-    def matches(self, found: float) -> bool:
-        return abs(found - self.value) <= self.tolerance
+    @property
+    def as_date(self) -> date | None:
+        """The value as a date, when that is what it is."""
+        if isinstance(self.value, date):
+            return self.value
+        try:
+            return date.fromisoformat(str(self.value))
+        except (TypeError, ValueError):
+            return None
+
+    @property
+    def as_number(self) -> float | None:
+        if self.as_date is not None:
+            return None
+        try:
+            return float(self.value)
+        except (TypeError, ValueError):
+            return None
+
+    def matches(self, found: float | date) -> bool:
+        """Whether a number found in an answer is this one.
+
+        Dates are compared in days, counts in their own unit. Comparing a date
+        with a count is never a match: 2028 the year and 2028 the flight hours
+        are not the same claim.
+        """
+        wanted_date = self.as_date
+        if isinstance(found, date) or wanted_date is not None:
+            if not isinstance(found, date) or wanted_date is None:
+                return False
+            return abs((found - wanted_date).days) <= self.tolerance
+        wanted = self.as_number
+        if wanted is None:
+            return False
+        return abs(float(found) - wanted) <= self.tolerance
 
 
 @dataclass

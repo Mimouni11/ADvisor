@@ -11,10 +11,12 @@ check loosened to make a run pass measures nothing.
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
 from advisor.agent.trace import Trace
-from advisor.eval import FAIL, NO_RESULT, PASS, Annotation, score
+from advisor.eval import FAIL, NO_RESULT, PASS, Annotation, Numeric, score
 
 
 def trace(answer="", tools=(), citations=(), violations=(), refused=False,
@@ -275,3 +277,92 @@ def test_an_absence_found_by_looking_settles_a_no_answer():
         citations=["TS-IMA (fleet registry)", "AD 2012-0064, Applicability"]))
 
     assert result.outcome == PASS
+
+
+# --------------------------------------------------------------------------
+# Numbers, as answers actually write them
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("written", [
+    "TS-IMH has 41,280 flight hours.",
+    "TS-IMH has 41280 flight hours.",
+    "TS-IMH has 41 280 flight hours.",
+    "41,280 FH were recorded on the airframe.",
+])
+def test_a_count_is_matched_however_it_is_punctuated(written):
+    """A check that matches one spelling fails a correct answer for its
+    typography."""
+    from advisor.eval.score import numeric_found
+
+    found, _ = numeric_found(Numeric("flight_hours", 41280, unit="FH"), written)
+    assert found
+
+
+def test_the_same_figure_in_the_wrong_unit_is_not_the_same_claim():
+    """24 000 flight cycles and 24 000 flight hours are different claims, and a
+    check indifferent to which was written would pass an answer confusing
+    them."""
+    from advisor.eval.score import numeric_found
+
+    found, detail = numeric_found(Numeric("cycles", 24000, unit="FC"),
+                                  "The limit is 24,000 flight hours.")
+    assert not found
+    assert "not as FC" in detail
+
+
+def test_a_wrong_number_is_reported_with_what_was_said_instead():
+    """"Stated 41 820, wanted 41 280" is a transposed digit; "no number at all"
+    is a different failure needing a different fix."""
+    from advisor.eval.score import numeric_found
+
+    _, detail = numeric_found(Numeric("flight_hours", 41280, unit="FH"),
+                              "TS-IMH has 41,820 flight hours.")
+    assert "41820" in detail
+
+    _, missing = numeric_found(Numeric("flight_hours", 41280, unit="FH"),
+                               "No counters are held for that aircraft.")
+    assert "no number stated" in missing
+
+
+@pytest.mark.parametrize("written", [
+    "Plan by 2028-01-28.",
+    "Plan by 28 January 2028.",
+    "Plan by January 28, 2028.",
+    "The internal due point is 2028-01-29 (projected).",
+])
+def test_a_projected_date_is_matched_within_tolerance(written):
+    """A due point projected from an average utilisation rate may land a day
+    either side, and an exact match would fail a correct answer."""
+    from advisor.eval.score import numeric_found
+
+    found, _ = numeric_found(Numeric("due", "2028-01-28", tolerance=2), written)
+    assert found
+
+
+def test_a_date_a_month_out_is_not_within_tolerance():
+    """Quoting the compliance limit as the plan date invents a deadline a month
+    early; the tolerance is for a projection, not for a different fact."""
+    from advisor.eval.score import numeric_found
+
+    found, detail = numeric_found(Numeric("due", "2028-01-28", tolerance=2),
+                                  "Plan by 2028-02-29.")
+    assert not found
+    assert "2028-02-29" in detail
+
+
+def test_a_year_is_not_a_count_of_hours():
+    """2028 the year and 2028 the flight hours are not the same claim."""
+    assert not Numeric("due", "2028-01-28").matches(2028.0)
+    assert not Numeric("hours", 2028, unit="FH").matches(date(2028, 1, 28))
+
+
+def test_a_numeric_failure_names_the_number_not_just_the_query():
+    annotation = Annotation(
+        id="q", question="x", type="one-tool", why="r",
+        numerics=[Numeric("flight_hours", 41280, unit="FH")])
+    result = score(annotation, trace(answer="TS-IMH has 41,820 flight hours.",
+                                     tools=["get_aircraft"],
+                                     citations=["TS-IMH (fleet registry)"]))
+
+    assert result.outcome == FAIL
+    assert "flight_hours" in result.failures[0].detail
