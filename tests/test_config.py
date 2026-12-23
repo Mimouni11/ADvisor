@@ -269,3 +269,68 @@ def test_tools_are_bound_to_whichever_model_answers():
 
     model.invoke("hi")
     assert second.bound == ["tool-a", "tool-b"]
+
+
+# --------------------------------------------------------------------------
+# The fallback keeps no state across questions
+# --------------------------------------------------------------------------
+
+class _Refusing:
+    """A model that is merely unavailable."""
+
+    def __init__(self, seconds: float = 0.0):
+        self.seconds = seconds
+        self.calls = 0
+
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    def invoke(self, *args, **kwargs):
+        import time
+        self.calls += 1
+        if self.seconds:
+            time.sleep(self.seconds)
+        raise RuntimeError("503 UNAVAILABLE")
+
+
+class _Answering:
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+    def invoke(self, *args, **kwargs):
+        return "an answer"
+
+
+def test_the_fallback_flag_is_about_one_question_not_the_process():
+    """One agent serves every query of an evaluation. The flag was set once and
+    never cleared, so the first outage marked every later query as
+    fallback-answered and attributed its tokens to the wrong model."""
+    from advisor.config.models import WithFallback
+
+    model = WithFallback(_Refusing(), _Answering, "primary", "fallback")
+    model.invoke("q1")
+    assert model.used_fallback
+
+    model.start_run()
+    assert not model.used_fallback
+    assert model.last_primary_failure is None
+
+
+def test_a_refusal_does_not_follow_the_next_question():
+    """When both models refuse, the caller re-raises without reading the
+    record, and the next question inherited it — a stale timeout charged to a
+    run that never waited for it."""
+    from advisor.config.models import WithFallback
+
+    model = WithFallback(_Refusing(seconds=0.05), _Refusing,
+                         "primary", "fallback")
+    with pytest.raises(RuntimeError):
+        model.invoke("q1")
+    assert model.last_primary_failure is not None, "recorded for this question"
+
+    model_two = WithFallback(_Refusing(), _Answering, "primary", "fallback")
+    model_two.last_primary_failure = {"model": "stale", "seconds": 90.0,
+                                      "error": "from a previous question"}
+    model_two.invoke("q2")
+    assert model_two.last_primary_failure["seconds"] < 90.0, \
+        "the stale record survived into this question"
