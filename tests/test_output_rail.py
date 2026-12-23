@@ -300,3 +300,125 @@ def test_the_unsourced_citation_reaches_the_trace():
 
     assert "citation_without_evidence" in trace.output_violations
     assert not trace.is_clean
+
+
+def test_a_caveat_inside_a_full_answer_is_not_a_decline():
+    """Found by the first eval run.
+
+    The agent answered what a directive is and what binds, in full and
+    correctly, then added "my tools do not contain the full text of Service
+    Bulletins". That phrase matched the decline wording and switched the rail
+    off for an answer with no tool call behind any of it.
+    """
+    verdict = check(Answer(
+        "An Airworthiness Directive is a mandatory requirement issued by "
+        "EASA. A Service Bulletin is issued by the manufacturer and is not "
+        "mandatory unless mandated by an AD. My tools do not contain the full "
+        "text of Service Bulletins."))
+
+    assert verdict.violations == ["no_citation"]
+
+
+def test_a_decline_after_searching_is_still_exempt():
+    """The designed no-answer behaviour: the agent looked, and said so."""
+    verdict = check(Answer(
+        "No Service Bulletins are held in this corpus.",
+        tools=["search_directives"]))
+
+    assert verdict.ok
+
+
+def test_a_rail_refusal_with_no_tools_is_still_exempt():
+    """That text came from the rail, not from a model composing an answer."""
+    verdict = check(Answer("I only answer questions about EASA Airworthiness "
+                           "Directives.", refused=True))
+
+    assert verdict.ok
+
+
+# --------------------------------------------------------------------------
+# A quoted threshold is not a computed margin
+# --------------------------------------------------------------------------
+
+def test_the_authority_table_can_be_quoted_without_a_calculation():
+    """Found by the first full eval run.
+
+    §4.3 is a table of remaining-margin brackets, so reciting it necessarily
+    says "remaining margin" while claiming nothing about any aeroplane. The
+    rail drew this line for dates and not for margins, and flagged a correct
+    answer as an uncalculated compliance conclusion.
+    """
+    verdict = check(Answer(
+        "Deferrals with a remaining margin between 20% and 50% of the interval "
+        "must be authorised by the Continuing Airworthiness Manager "
+        "(MPM-AD §4.3).",
+        tools=["search_policy"], citations=["MPM-AD §4.3 (PRO-AD-020)"]))
+
+    assert verdict.ok
+
+
+def test_the_same_words_about_an_aircraft_still_need_the_calculator():
+    verdict = check(Answer(
+        "TS-IMH has a remaining margin of 12% of the interval.",
+        tools=["get_aircraft"],
+        citations=["TS-IMH (fleet registry, as of 2026-12-01)"]))
+
+    assert "compliance_claim_without_calculation" in verdict.violations
+
+
+def test_a_count_of_hours_is_a_calculation_wherever_it_appears():
+    """The manual states margins as percentages and never as counters, so no
+    clause can be quoted into these words."""
+    assert claims_compliance("2870 flight hours remaining before the limit.")
+    assert claims_compliance("There are 140 cycles remaining.")
+
+
+# --------------------------------------------------------------------------
+# The fleet registry is a source
+# --------------------------------------------------------------------------
+
+def test_an_answer_about_an_aircraft_can_cite_the_registry():
+    """It has no directive and no clause to point at. Every correct answer
+    about a serial or an hour count was being flagged uncited."""
+    verdict = check(Answer(
+        "The manufacturer serial number of TS-IMD is 1589 "
+        "(get_aircraft, TS-IMD).",
+        tools=["get_aircraft"],
+        citations=["TS-IMD (fleet registry, as of 2026-12-01)"]))
+
+    assert verdict.ok
+
+
+def test_citing_the_registry_without_reading_it_is_still_caught():
+    """Recognising the registry must not become a way to look cited for free."""
+    verdict = check(Answer(
+        "The manufacturer serial number of TS-IMD is 1589 "
+        "(get_aircraft, TS-IMD)."))
+
+    assert verdict.violations == ["citation_without_evidence"]
+
+
+def test_naming_a_tool_is_not_citing_it():
+    """A regression introduced by the fix for fleet citations, caught by the
+    eval set within one run.
+
+    The capability answer describes the steps it *would* take — "retrieve the
+    serial using get_aircraft" — with no tool call behind it. Matching the bare
+    tool name made that look cited, which is the citation-shaped-string hole
+    reopened from the other side.
+    """
+    verdict = check(Answer(
+        "Yes, I can. Provide the AD number and the tail number. I will "
+        "retrieve the applicability using search_directives and the serial "
+        "using get_aircraft, then compare them."))
+
+    assert "no_citation" in verdict.violations
+
+
+def test_the_registry_named_as_a_source_still_counts():
+    verdict = check(Answer(
+        "TS-IMD has MSN 1589 (get_aircraft, TS-IMD).",
+        tools=["get_aircraft"],
+        citations=["TS-IMD (fleet registry, as of 2026-12-01)"]))
+
+    assert verdict.ok

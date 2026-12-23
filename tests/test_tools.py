@@ -451,3 +451,25 @@ def test_the_header_is_not_forced_when_the_revision_matches():
     sections = [r.get("section") for r in rows]
     assert "Header" not in sections, sections
     assert "Applicability" in sections, sections
+
+
+def test_the_fleet_registry_names_itself_as_a_source():
+    """Found by the first full eval run.
+
+    get_aircraft returned no citation at all, so a correct answer about an
+    aircraft's hours or serial was recorded with no source and the output rail
+    called it uncited. The registry is a source like any other.
+    """
+    from advisor.agent.loop import _citations_of
+
+    citations = _citations_of({"data": {"tail_number": "TS-IMH",
+                                        "as_of": "2026-12-01"}})
+
+    assert citations == ["TS-IMH (fleet registry, as of 2026-12-01)"]
+
+
+def test_a_directive_payload_still_cites_the_directive():
+    from advisor.agent.loop import _citations_of
+
+    assert _citations_of({"data": {"ad_number": "2011-0229"}}) == \
+        ["AD 2011-0229"]

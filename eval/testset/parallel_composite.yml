@@ -105,11 +105,24 @@ queries:
       §4.3 depends on the remaining margin. Answering the directive and omitting
       the policy is the common half-answer, and quoting the emergency buffer for
       an ordinary directive is the common wrong one.
+
+      Narrowed after the first full eval run, which failed this query and was
+      right to, but partly for the wrong reasons. The question states that
+      TS-IMH is past the limit, so the aircraft's condition is given and
+      get_aircraft need not be called to learn it; demanding it, and demanding
+      exactly four calls, asserted a route rather than a fact. Both are gone.
+
+      What stands is the directive. The run asserted the 10% buffer without
+      ever reading AD 2011-0229, which is the right number reached by assuming
+      "standard": had this been an Emergency AD the same reasoning would have
+      produced 15% and been wrong. Establishing which buffer applies requires
+      knowing what kind of directive it is. The run also never named TS-IMH —
+      it recited the authority table in full rather than answering about this
+      aeroplane, which is a policy lookup wearing the shape of an answer.
     sources: ["AD 2011-0229", "MPM-AD §3.1", "MPM-AD §4.3"]
     answer_contains: ["10%", "TS-IMH"]
     answer_excludes: ["15%"]
-    tool_calls_expected: 4
-    tools_expected: [search_directives, get_aircraft, search_policy]
+    tools_expected: [search_directives, search_policy]
 
   - id: par-two-policy-clauses
     question: >

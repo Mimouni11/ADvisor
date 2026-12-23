@@ -37,22 +37,57 @@ from dataclasses import dataclass, field
 # Claims only the calculator can make. Dates are deliberately absent: an AD's
 # own effective date is quoted, not computed, and triggering on it would fire
 # on nearly every correct answer.
-COMPLIANCE_CLAIMS = re.compile(
+# A verdict only the calculator can reach. These are never the words of a
+# policy clause: nothing in the manual says an aircraft is overdue.
+COMPLIANCE_VERDICTS = re.compile(
     r"\b("
     r"overdue"
     r"|past (?:its|the) (?:compliance )?limit"
     r"|due (?:by|on|at|in)\b"
     r"|next (?:inspection|check|action) (?:is )?due"
     r"|internal due point"
-    r"|remaining (?:margin|hours|cycles|flight hours|flight cycles)"
-    r"|(?:hours|cycles) remaining"
-    r"|planning buffer of"
-    r"|within the buffer"
     r"|no longer compliant"
+    # A count of hours or cycles is always a calculation: the manual states
+    # margins as percentages of the interval and never as counters, so no
+    # clause can be quoted into these words.
+    r"|remaining (?:hours|cycles|flight hours|flight cycles)"
+    r"|(?:hours|cycles) remaining"
     r")\b", re.I)
 
+# Margins and buffers are different: the policy manual is *made* of them. §4.3
+# is a table of remaining-margin brackets and §3.1 states the buffer, so an
+# answer quoting either necessarily uses these words while claiming nothing
+# about any aircraft. The rail already draws this line for dates — a quoted
+# effective date is not a computed deadline — and did not draw it here, so a
+# correct recital of the authority table was flagged as an uncalculated
+# compliance conclusion. These count only when the answer is about a specific
+# aeroplane.
+COMPLIANCE_MARGINS = re.compile(
+    r"\b("
+    r"remaining margin"
+    r"|planning buffer of"
+    r"|within the buffer"
+    r")\b", re.I)
+
+# Which aeroplane, if any, the answer is about.
+TAIL_NUMBER = re.compile(r"\b[A-Z]{1,2}-[A-Z]{3,4}\b")
+
+COMPLIANCE_CLAIMS = COMPLIANCE_VERDICTS   # kept: the verdicts are the core
+
 # Any of the citation forms the retrieval layer produces.
-CITATION = re.compile(r"(AD\s*\d{4}-\d{4}|MPM-AD\s*§|PRO-AD-\d+)", re.I)
+# The fleet registry is included deliberately: an answer about an aircraft's
+# serial or hours has no directive and no clause to point at, and attributing
+# it to the registry is the whole of the citation available.
+# The tool name alone is not an attribution. Matching bare "get_aircraft"
+# let an answer that merely describes what it *would* do — "retrieve the
+# serial using get_aircraft" — count as cited, with no tool call behind it:
+# the same hole as a citation-shaped string, reopened by the fix for the
+# opposite problem. The registry counts when it is named as the source, which
+# in practice means alongside the aircraft it was read for.
+CITATION = re.compile(
+    r"(AD\s*\d{4}-\d{4}|MPM-AD\s*§|PRO-AD-\d+"
+    r"|fleet registry"
+    r"|get_aircraft[,:\s]+[A-Z]{1,2}-[A-Z]{3,4}\b)", re.I)
 
 # The same forms, captured so one reference can be compared with another. The
 # directive pattern keeps the revision suffix, because citing R1 when R2 was
@@ -61,6 +96,11 @@ REFERENCES = (
     re.compile(r"\bAD\s*(\d{4}-\d{3,4}(?:R\d+)?(?:-E)?)", re.I),
     re.compile(r"MPM-AD\s*§\s*(\d+(?:\.\d+)*)", re.I),
     re.compile(r"\bPRO-AD-(\d+)\b", re.I),
+    # A tail number, so an answer attributed to the registry can be
+    # corroborated against what get_aircraft returned. Without it, naming the
+    # registry would satisfy the citation check while nothing checked that the
+    # registry was ever read.
+    re.compile(r"\b([A-Z]{1,2}-[A-Z]{3,4})\b"),
 )
 
 # Phrases that mark an answer as declining rather than asserting. Such an
@@ -122,9 +162,19 @@ def is_declining(text: str) -> bool:
     return bool(DECLINING.search(text or ""))
 
 
-def claims_compliance(text: str) -> bool:
-    """Whether the answer makes a claim only the calculator could support."""
-    return bool(COMPLIANCE_CLAIMS.search(text or ""))
+def claims_compliance(text: str, about_an_aircraft: bool | None = None) -> bool:
+    """Whether the answer makes a claim only the calculator could support.
+
+    A verdict counts wherever it appears. A margin or a buffer counts only when
+    the answer is about an aeroplane: those words are the policy manual's own,
+    and quoting a bracket from the authority table claims nothing.
+    """
+    text = text or ""
+    if COMPLIANCE_VERDICTS.search(text):
+        return True
+    if about_an_aircraft is None:
+        about_an_aircraft = bool(TAIL_NUMBER.search(text))
+    return bool(about_an_aircraft and COMPLIANCE_MARGINS.search(text))
 
 
 def has_citation(text: str) -> bool:
@@ -139,7 +189,7 @@ def references(text: str) -> set[str]:
     are the same source.
     """
     found: set[str] = set()
-    for kind, pattern in zip(("ad", "mpm", "pro"), REFERENCES):
+    for kind, pattern in zip(("ad", "mpm", "pro", "tail"), REFERENCES):
         for match in pattern.findall(text or ""):
             found.add(f"{kind}:{match.lower()}")
     return found
@@ -172,14 +222,25 @@ def check(answer) -> OutputDecision:
     if not text:
         return decision
 
-    # A question refused at the input rail never ran, and a declining answer
-    # asserts nothing. Neither has anything to cite.
-    if getattr(answer, "refused_by_rail", False) or is_declining(text):
-        return decision
-
     tools_used = {c.name for c in getattr(answer, "tool_calls", [])}
 
-    if claims_compliance(text) and "compute_compliance" not in tools_used:
+    # A question refused at the input rail never ran. A declining answer has
+    # nothing to cite — but only when the run went looking. "My tools do not
+    # contain the full text of Service Bulletins" is a caveat inside a
+    # fully-asserted answer, not a decline, and it was switching this rail off
+    # for an answer composed entirely by the model: three paragraphs on what a
+    # directive is and what binds, no tool call behind any of it.
+    #
+    # The wording list is left as it was, erring towards recognising a
+    # decline. What changes is that wording alone no longer silences the rail
+    # when the run did nothing — the second time this phase a rail was defeated
+    # by the surface of an answer while the trace said otherwise.
+    if getattr(answer, "refused_by_rail", False) or (
+            is_declining(text) and tools_used):
+        return decision
+
+    if claims_compliance(text, about_an_aircraft=bool(TAIL_NUMBER.search(text))) \
+            and "compute_compliance" not in tools_used:
         decision.violations.append("compliance_claim_without_calculation")
         decision.warnings.append(WARNING_UNVERIFIED_DATE)
 
