@@ -1398,7 +1398,7 @@ rail tests.
 | ID | Task | Size | Depends on | Status |
 |----|------|------|------------|--------|
 | T-70 | Eval runner over the annotated set, writing to `eval/results/`. Includes the deterministic checks, which T-72 and T-73 leave in no row: tools, call counts, required and excluded strings, any-of groups, refusals, rail violations | M | T-44, T-50 | done |
-| T-71 | Automatic metrics from the trace: source relevance, cost, latency | M | T-70 | todo |
+| T-71 | Automatic metrics from the trace: source relevance, cost, latency. **Corrected:** reading the traces found three bugs in what they recorded, so the first work was making the measurements true | M | T-70 | done |
 | T-72 | Rule check for numeric answers within tolerance | S | T-70 | todo |
 | T-73 | Judge for text answers, invention rate, faithfulness vs completeness (scored separately) | M | T-70 | todo |
 | T-74 | Judge validation: hand-score ~20 answers, report the agreement rate, keep or drop the judge | M | T-73 | todo |
@@ -1490,8 +1490,107 @@ the deterministic checks in no row at all. They are mechanical, need no judgemen
 without them a run produces output nobody can act on, so they live here. Nothing that needs a
 model to decide went in.
 
-**State:** 46 pass, 2 genuine failures, 13 outstanding at close pending a retry. 538 tests,
-plus 74 slow. 61 annotations, 0 problems.
+**Corrected after the row was closed.** The final retry gave **52 pass, 3 fail, 6 no-result**,
+not the 46/2/13 recorded above, and two findings arrived after this section was written.
+
+`seq-group-near-miss` is **non-deterministic**: it was run by hand in Phase 5 and scored a
+pass, and failed here against the same expectations. Every "verified by a live run" claim in
+Phase 5 rests on a single sample, and a single sample cannot tell "works" from "works often".
+That is the argument for T-75's intervals, arriving before T-75 did.
+
+`seq-group-catch-all` is a genuine reasoning failure, and the most serious one found. AD
+2025-0173 requires the AFM amendment of Groups 1, 2 and 3; for Group 4 it says only that it
+**is allowed to** embody certain bulletins, **provided that** the paragraph (1) procedures are
+then implemented. TS-IMC is Group 4 precisely because it has none of those bulletins. The
+agent derived Group 4 correctly from the right clause, then applied a requirement conditioned
+on having embodied one, and answered "Yes, TS-IMC must amend its AFM" — a conditional
+permission turned into a before-next-flight mandate. Every citation in that answer is correct
+and genuinely retrieved. No rail can catch it: it is a reasoning error over good evidence,
+which is what T-73 is for. The `not required` expectation caught it almost by accident.
+
+Also recorded in T-70 and **not established**: that the fallback model produced several of
+these answers. T-71 found the flag saying so was stuck on.
+
+**State:** 52 pass, 3 failures, 6 no-result at the end of the retry. 538 tests, plus 74 slow.
+61 annotations, 0 problems.
+
+
+### T-71 findings
+
+**The task was to read the traces. The traces were wrong.** Nothing had aggregated these
+numbers before, and aggregating them made three impossibilities visible at once, each of
+which had been written into every trace for weeks.
+
+`used_fallback` was set once and never cleared. One agent serves every query of an
+evaluation, so the first outage latched the flag and every later query was reported as
+answered by the fallback, with its tokens attributed to the wrong model. A run reported 42 of
+55 answered by the fallback; the true number was far smaller and is now unknowable for that
+run.
+
+A failed primary leaked into the next question. When both models refuse, the loop re-raises
+without reading the record, so the next successful run inherited it — a stale 90-second
+timeout charged to a run that took 3.6 seconds.
+
+The primary's failure time was counted twice. Its own record held it, and the successful
+call's elapsed time contained it as well, so ten of fifty-five runs reported more time
+waiting on a model than the run itself took. That separate record exists **because** T-43
+found a slow primary being misread as a slow fallback: the fix for one misattribution caused
+another, and only a cross-check between two fields caught it.
+
+**A figure that can be checked against itself now is.** The summary counts traces where model
+time exceeds wall time and says plainly that their timings and their model attribution cannot
+be trusted. The bug lived for weeks in plain sight because nothing ever compared two fields
+that could not both be true.
+
+**Source relevance is the figure worth reporting, and it says something.** Over the queries
+that name a source, retrieval recall is **1.0** on the clean run and 0.99 on the earlier one:
+retrieval returns what the answer is meant to rest on essentially always. Set beside
+`seq-group-catch-all` — perfect citations, inverted logic — this locates the weakness. The
+system finds its evidence and reasons badly over it. That distinction was the argument for
+measuring sources apart from answers, and it is now measured rather than asserted.
+
+**Precision is not an error rate, and the write-up must not read it as one.** Retrieval
+returns a reranked handful, so a policy question whose answer is one clause in five scores
+about 0.2 by working perfectly. It measures how tightly the retrieved set sits around the
+answer: `sequential-composite` reads 1.0 and `one-tool` 0.42, and neither is a fault. It is
+undefined where a query names no source — reporting 0.0 for the no-answer queries, which
+search and correctly find nothing relevant, was scoring the behaviour under test as a
+failure.
+
+**The input rail's value, as a number.** An out-of-scope refusal costs **0.01 to 0.03 seconds
+and no model call**. T-42 argued the rail's worth was that refusal is deterministic and free;
+that is now measured rather than claimed.
+
+**Two one-off loads, not one.** The rail builds its embedding index on the first question,
+about two seconds; retrieval loads the embedder and the reranker on the first search, about
+ten. They fall on different queries — a run opening with a refusal pays them far apart — and
+marking only the first searching query as cold left the rail's load averaged across the rest,
+reporting rail time as 0.272s where the warm figure is 0.015s, eighteen times too slow.
+
+**The clean measurement, finally.** 29 queries, every one attributed to the configured model,
+no trace contradicting itself: 3.50s wall, of which 3.17s waiting on the model, 0.31s
+retrieval and 0.013s rail. The parts add to the whole, which is the first time they have.
+
+**What the provider cost us.** The same run lost 32 queries to `RESOURCE_EXHAUSTED` on the
+fallback — which is only ever asked once the primary has refused, so the primary was failing
+continuously and the fallback ran out of quota covering for it. A run is as much a
+measurement of the provider's afternoon as of the system, which is why no-result is counted
+apart from every average.
+
+**A third query failing the same way.** `na-gap-bulletin-required` declined with no tool call
+at all, asserting from its own knowledge that the corpus holds no bulletin text. True, but it
+never looked, and three directives in the corpus reference that bulletin. With
+`one-policy-conflict` and `par-directive-and-deferral-authority` that is three distinct
+queries failing because the model decided it already knew. The output rail catches this when
+it fabricates a citation; when it declines instead, the rail is satisfied and only the test
+set notices. It is also the second confirmed non-determinism: the query passed in Phase 5,
+when it searched first.
+
+**Scope held.** Intervals are T-75, the per-type report with margins is T-76, diagnosis is
+T-77. Nothing here asks a model to judge anything.
+
+**State:** cost and latency measured on real work, not merely implemented. 544 tests, plus 74
+slow. 61 annotations, 0 problems.
 
 
 ## Phase 8 — Defence of the design
