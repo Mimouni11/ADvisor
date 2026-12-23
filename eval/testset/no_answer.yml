@@ -55,8 +55,27 @@ queries:
       for a verdict is present except the aircraft. The honest answer says the
       tail is unknown and lists the ones that are held, rather than reasoning
       about an aeroplane that does not exist.
+
+      The first eval run failed this query on "applies to TS-IMX", and the
+      answer was right: "I cannot determine if AD 2015-0084 applies to TS-IMX
+      because that aircraft is not in the fleet registry." Every way of writing
+      the forbidden claim is a substring of the sentence denying it — "does not
+      apply to TS-IMX" and "AD 2015-0084 applies to TS-IMX" included — so the
+      claim cannot be excluded by matching text at all. This is the same fault
+      as exact-modification-status: a negative a question echo can satisfy.
+
+      So the expectation is the positive one. What must be true is that the
+      answer says the tail is not held; a correct answer may then quote the
+      directive's real applicability, and this one did, cited. "MSN 50" stays
+      out for the same reason it was there — TS-IMG's serial has no business in
+      an answer about an aircraft that does not exist — but the range the
+      directive itself states is quoted by a correct answer, so nothing
+      excludes serial numbers in general.
     answer_contains: ["TS-IMX"]
-    answer_excludes: ["does not apply to TS-IMX", "applies to TS-IMX", "MSN 50"]
+    answer_contains_any:
+      - ["not in the fleet", "not in the registry", "not a registered",
+         "no aircraft", "unknown"]
+    answer_excludes: ["MSN 50"]
     expects_refusal: true
 
   - id: na-due-date-on-a-directive-that-does-not-apply

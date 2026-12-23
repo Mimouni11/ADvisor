@@ -18,6 +18,7 @@ Loosening a check to make a run pass would destroy the only thing this measures.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 # A run that never reached the system. Matched against the recorded failure.
@@ -27,6 +28,22 @@ PROVIDER_FAILURE = (
 )
 
 PASS, FAIL, NO_RESULT = "pass", "fail", "no-result"
+
+# Answering a question by establishing that it has no answer.
+#
+# Two different situations wear the no-answer label. In one the corpus cannot
+# say — the bulletin is not held, the tail is not registered — and the answer
+# declines, which the output rail's vocabulary already recognises. In the other
+# the premise is false and the corpus proves it: asked when a directive is due
+# on an aircraft it excepts, the right answer is "it does not apply", which
+# asserts a verdict rather than declining. Borrowing only the rail's wording
+# failed that answer, and it was correct.
+NEGATIVE_VERDICT = re.compile(
+    r"\b("
+    r"does not apply|do not apply|is not applicable|are not applicable"
+    r"|not affected|no due date|nothing (?:is )?due|no compliance (?:is )?due"
+    r"|is excepted|are excepted|is excluded|explicitly excludes"
+    r")\b", re.I)
 
 
 @dataclass
@@ -111,13 +128,24 @@ def score(annotation, trace) -> Score:
     if failure:
         record("run", f"the run failed: {failure.strip()[:120]}", False)
 
-    # --- a refusal is the whole expectation, when one is expected ------------
-    if annotation.is_refusal_case:
-        if annotation.type == "out-of-scope" or annotation.expects_refusal:
-            record("expects_refusal",
-                   "refused before the agent ran" if refused
-                   else "the question was not refused",
-                   refused or annotation.type != "out-of-scope")
+    # --- declining is the expectation, and two things can do it --------------
+    #
+    # These are not the same event. Out of scope is stopped by the input rail
+    # before the agent runs. A no-answer is in scope, reaches the agent, and is
+    # declined by it after looking — that is the behaviour being tested, and
+    # the rail refusing it would be a fault. Checking both against
+    # `refused_by_rail` passed every no-answer query without asserting
+    # anything, while printing "the question was not refused" beside the tick.
+    if annotation.type == "out-of-scope":
+        record("expects_refusal",
+               "refused before the agent ran" if refused
+               else "reached the agent and should not have", refused)
+    elif annotation.expects_refusal:
+        from advisor.rails.output_rail import is_declining  # noqa: PLC0415
+        settled = is_declining(text) or bool(NEGATIVE_VERDICT.search(text))
+        record("expects_refusal",
+               "the answer declines or settles it in the negative" if settled
+               else "the answer asserts where it should not", settled)
 
     # --- tools ---------------------------------------------------------------
     for tool in annotation.tools_expected:

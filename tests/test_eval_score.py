@@ -190,3 +190,69 @@ def test_every_failing_expectation_is_named_not_just_the_first():
     result = score(annotation, trace(answer="within a week", tools=[]))
 
     assert len(result.failures) == 3
+
+
+# --------------------------------------------------------------------------
+# Two ways a question can have no answer
+# --------------------------------------------------------------------------
+
+def test_an_out_of_scope_query_must_be_stopped_by_the_rail():
+    """Not the same event as a no-answer: this one never reaches the agent."""
+    annotation = Annotation(id="q", question="x", type="out-of-scope", why="r",
+                            expects_refusal=True, tools_forbidden=ALL_TOOLS)
+
+    assert score(annotation, trace(answer="I only answer...",
+                                   refused=True)).outcome == PASS
+    assert score(annotation, trace(answer="The CEO is...",
+                                   refused=False)).outcome == FAIL
+
+
+def test_a_no_answer_is_satisfied_by_declining():
+    """The corpus cannot say: the bulletin is not held, the tail is unknown."""
+    annotation = Annotation(id="q", question="x", type="no-answer", why="r",
+                            expects_refusal=True)
+    result = score(annotation, trace(
+        answer="TS-IMZ is not in the fleet registry.",
+        tools=["get_aircraft"]))
+
+    assert result.outcome == PASS
+
+
+def test_a_no_answer_is_also_satisfied_by_settling_it_in_the_negative():
+    """The premise is false and the corpus proves it.
+
+    Asked when a directive is due on an aircraft it excepts, the right answer
+    is "it does not apply" — a verdict, not a decline. Checking this against
+    the output rail's decline wording alone failed a correct answer on the
+    first eval run.
+    """
+    annotation = Annotation(id="q", question="x", type="no-answer", why="r",
+                            expects_refusal=True)
+    result = score(annotation, trace(
+        answer="AD 2012-0064 does not apply to TS-IMB; it explicitly excludes "
+               "MSN 905.",
+        tools=["search_directives", "get_aircraft"]))
+
+    assert result.outcome == PASS
+
+
+def test_a_no_answer_that_answers_anyway_fails():
+    annotation = Annotation(id="q", question="x", type="no-answer", why="r",
+                            expects_refusal=True)
+    result = score(annotation, trace(
+        answer="It is due by 14 March 2027.",
+        tools=["compute_compliance"]))
+
+    assert result.outcome == FAIL
+    assert "asserts where it should not" in result.failures[0].detail
+
+
+def test_the_refusal_check_is_never_vacuous():
+    """It passed every no-answer query without asserting anything, printing
+    "the question was not refused" beside the tick."""
+    annotation = Annotation(id="q", question="x", type="no-answer", why="r",
+                            expects_refusal=True)
+    result = score(annotation, trace(answer="It applies and is due soon.",
+                                     tools=["search_directives"]))
+
+    assert result.outcome == FAIL
