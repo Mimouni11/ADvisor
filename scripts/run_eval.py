@@ -47,6 +47,9 @@ def main() -> int:
                     help="run only this query type; repeatable")
     ap.add_argument("--resume", default="",
                     help="an existing run directory to continue")
+    ap.add_argument("--retry-failures", action="store_true",
+                    help="with --resume, ask the failed queries again too; "
+                         "use after fixing what made them fail")
     ap.add_argument("--dry-run", action="store_true",
                     help="list what would be asked and stop")
     ap.add_argument("--max-steps", type=int, default=None)
@@ -86,7 +89,9 @@ def main() -> int:
           f"max_steps={settings.max_steps}")
     print(f"{len(annotations)} queries -> {directory}")
     if args.resume:
-        print("resuming: queries already finished will be skipped")
+        print("resuming: queries already finished will be skipped"
+              + (", failures will be asked again" if args.retry_failures
+                 else ""))
 
     agent = build_agent(settings, system_prompt=SYSTEM_PROMPT)
 
@@ -98,7 +103,8 @@ def main() -> int:
 
     result = run(annotations, agent.ask, directory,
                  resume=bool(args.resume), provider=settings.provider,
-                 model=settings.model, on_event=report)
+                 model=settings.model, on_event=report,
+                 retry_failures=args.retry_failures)
 
     print()
     counts = result.counts

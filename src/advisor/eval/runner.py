@@ -86,11 +86,19 @@ def select(annotations: list[Annotation], ids=(), types=()) -> list[Annotation]:
     return chosen
 
 
-def already_done(directory: Path) -> dict[str, dict]:
+def already_done(directory: Path,
+                 retry_failures: bool = False) -> dict[str, dict]:
     """Results already recorded here, by query id.
 
     Anything that did not produce a result is treated as not done, so a resumed
     run retries the queries the provider ate.
+
+    A failure is a result, so it is kept by default: re-asking a query the
+    system got wrong changes nothing on its own. It is worth re-asking once the
+    cause is fixed, and `retry_failures` is for that. Rail verdicts in
+    particular cannot be rescored from a stored trace — they are recorded as
+    the run happens — so a rail fix means running the query again or not
+    knowing.
     """
     path = Path(directory) / RESULTS_FILE
     if not path.exists():
@@ -103,13 +111,15 @@ def already_done(directory: Path) -> dict[str, dict]:
             row = json.loads(line)
         except json.JSONDecodeError:
             continue           # a run killed mid-write leaves a partial line
-        if row.get("id") and row.get("outcome") != NO_RESULT:
+        keep = {NO_RESULT, "fail"} if retry_failures else {NO_RESULT}
+        if row.get("id") and row.get("outcome") not in keep:
             done[row["id"]] = row
     return done
 
 
 def run(annotations, ask, directory: Path, resume: bool = True,
-        provider: str = "", model: str = "", on_event=None) -> Run:
+        provider: str = "", model: str = "", on_event=None,
+        retry_failures: bool = False) -> Run:
     """Ask each question, record the trace, check it against its annotation.
 
     `ask` takes a question and returns a finished answer, so this is testable
@@ -117,7 +127,7 @@ def run(annotations, ask, directory: Path, resume: bool = True,
     """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    finished = already_done(directory) if resume else {}
+    finished = already_done(directory, retry_failures) if resume else {}
 
     result = Run(directory=directory, provider=provider, model=model,
                  started_at=datetime.now(timezone.utc).isoformat(

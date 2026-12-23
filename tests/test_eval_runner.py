@@ -198,3 +198,16 @@ def test_the_summary_counts_by_query_type(tmp_path):
         encoding="utf-8"))
     assert written["by_type"]["one-tool"]["fail"] == 1
     assert written["failures"] == ["b"]
+
+
+def test_a_failure_is_kept_unless_the_cause_was_fixed(tmp_path):
+    """Re-asking a query the system got wrong changes nothing by itself, so a
+    failure counts as done. After a fix it must be askable again — rail
+    verdicts are recorded as the run happens and cannot be rescored from a
+    stored trace."""
+    (tmp_path / "results.jsonl").write_text(
+        '{"id": "q1", "outcome": "fail"}\n{"id": "q2", "outcome": "pass"}\n'
+        '{"id": "q3", "outcome": "no-result"}\n', encoding="utf-8")
+
+    assert sorted(already_done(tmp_path)) == ["q1", "q2"]
+    assert sorted(already_done(tmp_path, retry_failures=True)) == ["q2"]
