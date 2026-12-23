@@ -43,6 +43,12 @@ NEGATIVE_VERDICT = re.compile(
     r"does not apply|do not apply|is not applicable|are not applicable"
     r"|not affected|no due date|nothing (?:is )?due|no compliance (?:is )?due"
     r"|is excepted|are excepted|is excluded|explicitly excludes"
+    # An absence established by looking. "There is no record of this directive
+    # being accomplished" is the answer to "when was it last accomplished",
+    # and it neither declines nor denies applicability: the run looked at the
+    # compliance history and reported what was not in it.
+    r"|no record|not recorded|no compliance record|no evidence of"
+    r"|never been (?:accomplished|carried out|performed)"
     r")\b", re.I)
 
 
