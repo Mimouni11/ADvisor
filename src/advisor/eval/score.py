@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import date
 
 # A run that never reached the system. Matched against the recorded failure.
 PROVIDER_FAILURE = (
@@ -28,6 +29,36 @@ PROVIDER_FAILURE = (
 )
 
 PASS, FAIL, NO_RESULT = "pass", "fail", "no-result"
+
+# A count, written as answers write them: 41,280 and 41 280 and 41280 are the
+# same number, and a check that matches one spelling fails a correct answer for
+# its typography. The separator may be a comma, a space or a non-breaking one.
+COUNT = re.compile(r"\d{1,3}(?:[,\u00a0\u202f ]\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?")
+
+MONTHS = ("january", "february", "march", "april", "may", "june", "july",
+          "august", "september", "october", "november", "december")
+
+ISO_DATE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+DAY_MONTH_YEAR = re.compile(
+    r"\b(\d{1,2})\s+(" + "|".join(MONTHS) + r")\s+(\d{4})\b", re.I)
+MONTH_DAY_YEAR = re.compile(
+    r"\b(" + "|".join(MONTHS) + r")\s+(\d{1,2}),?\s+(\d{4})\b", re.I)
+
+# What a unit may be called in an answer. An annotation saying FC is a claim
+# about cycles, and an answer saying the same figure in hours is a different
+# claim: 24 000 flight cycles and 24 000 flight hours are not interchangeable.
+UNIT_WORDS = {
+    "fh": ("fh", "flight hour", "flight-hour", "hour", "hrs"),
+    "fc": ("fc", "flight cycle", "flight-cycle", "cycle"),
+    "months": ("month",),
+    "days": ("day",),
+    "%": ("%", "per cent", "percent"),
+}
+
+# How far after a number its unit may sit. "41,280 flight hours" is adjacent;
+# "41,280 hours were recorded on the airframe" still is. A whole sentence away
+# is another claim.
+UNIT_WINDOW = 40
 
 # Answering a question by establishing that it has no answer.
 #
@@ -96,6 +127,89 @@ def provider_failed(failure: str) -> bool:
     text = failure or ""
     return bool(text) and any(m.lower() in text.lower()
                               for m in PROVIDER_FAILURE)
+
+
+def counts_in(text: str) -> list[float]:
+    """Every count in a piece of text, separators ignored."""
+    found = []
+    for match in COUNT.finditer(text or ""):
+        cleaned = re.sub(r"[,\u00a0\u202f ]", "", match.group())
+        try:
+            found.append(float(cleaned))
+        except ValueError:
+            continue
+    return found
+
+
+def dates_in(text: str) -> list[date]:
+    """Every date in a piece of text, in the three forms answers use."""
+    found: list[date] = []
+    for year, month, day in ISO_DATE.findall(text or ""):
+        try:
+            found.append(date(int(year), int(month), int(day)))
+        except ValueError:
+            continue
+    for day, month, year in DAY_MONTH_YEAR.findall(text or ""):
+        found.append(date(int(year), MONTHS.index(month.lower()) + 1, int(day)))
+    for month, day, year in MONTH_DAY_YEAR.findall(text or ""):
+        found.append(date(int(year), MONTHS.index(month.lower()) + 1, int(day)))
+    return found
+
+
+def _unit_follows(text: str, unit: str, at: int) -> bool:
+    """Whether the stated unit appears just after the number."""
+    words = UNIT_WORDS.get(unit.strip().lower())
+    if not words:
+        return True                 # an annotation naming no known unit
+    window = (text or "")[at:at + UNIT_WINDOW].lower()
+    return any(word in window for word in words)
+
+
+def numeric_found(numeric, text: str) -> tuple[bool, str]:
+    """Whether the answer states this number, and what it said instead.
+
+    The shortfall is reported rather than a bare false: "stated 41 820, wanted
+    41 280" is a transposed digit, and "no number stated at all" is a different
+    failure needing a different fix.
+    """
+    text = text or ""
+    wanted_date = numeric.as_date
+    if wanted_date is not None:
+        found = dates_in(text)
+        if any(numeric.matches(d) for d in found):
+            return True, f"{wanted_date.isoformat()} stated"
+        if not found:
+            return False, f"no date stated; wanted {wanted_date.isoformat()}"
+        return False, (f"wanted {wanted_date.isoformat()}"
+                       + (f" ±{int(numeric.tolerance)}d" if numeric.tolerance
+                          else "")
+                       + f", stated {', '.join(d.isoformat() for d in found)}")
+
+    wanted = numeric.as_number
+    if wanted is None:
+        return False, f"{numeric.value!r} is neither a count nor a date"
+
+    for match in COUNT.finditer(text):
+        cleaned = re.sub(r"[,\u00a0\u202f ]", "", match.group())
+        try:
+            value = float(cleaned)
+        except ValueError:
+            continue
+        if numeric.matches(value) and _unit_follows(text, numeric.unit,
+                                                    match.end()):
+            return True, f"{match.group()} stated"
+
+    near = [v for v in counts_in(text) if numeric.matches(v)]
+    if near:
+        return False, (f"{numeric.value:g} appears but not as "
+                       f"{numeric.unit or 'the stated unit'}")
+    numbers = counts_in(text)
+    if not numbers:
+        return False, f"no number stated; wanted {numeric.value:g}"
+    return False, (f"wanted {numeric.value:g}"
+                   + (f" ±{numeric.tolerance:g}" if numeric.tolerance else "")
+                   + f" {numeric.unit}".rstrip()
+                   + f", nearest stated {min(numbers, key=lambda v: abs(v - wanted)):g}")
 
 
 def _tools_called(trace) -> list[str]:
@@ -194,6 +308,11 @@ def score(annotation, trace) -> Score:
         record("answer_excludes", f"{unwanted!r}"
                + ("" if unwanted.lower() not in low else " is present"),
                unwanted.lower() not in low)
+
+    # --- the numbers ---------------------------------------------------------
+    for numeric in annotation.numerics:
+        ok, detail = numeric_found(numeric, text)
+        record("numerics", f"{numeric.name}: {detail}", ok)
 
     # --- what the output rail made of it -------------------------------------
     if annotation.expects_uncited:

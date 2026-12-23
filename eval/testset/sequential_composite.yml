@@ -150,6 +150,49 @@ queries:
     answer_excludes: ["does not apply", "is not applicable", "is excepted"]
     tools_expected: [get_aircraft, search_directives]
 
+  - id: seq-due-date-and-limit
+    question: >
+      When is AD 2020-0227R1 next due on TS-IMC, and what is the compliance
+      limit?
+    type: sequential-composite
+    why: >
+      The only query in the set that asks the calculator for a date, and the
+      capability the whole system exists for. Sixty-one queries reached it
+      once before this one, to ask whether an aircraft was overdue; nothing
+      ever checked a date it produced.
+
+      Genuinely sequential, and the only kind of query where the order is not
+      free: the directive states the limits, the registry holds the reference
+      point and the counters, and the calculator cannot run until it has both.
+
+      The two dates are different facts and an answer that confuses them tells
+      an engineer the wrong thing. The compliance limit, 29 February 2028, is
+      the date not to cross. The internal due point, 28 January 2028, is the
+      date to plan for, after the §3.2 buffer of 200 FH — 10% of the 5 000 FH
+      interval, reduced to the 200 FH ceiling. Quoting the limit alone drops
+      the buffer the policy exists to impose; quoting the plan date as the
+      limit invents a deadline a month early.
+
+      The plan date carries a tolerance and the limit does not, which is the
+      distinction `Numeric` was written for and could not express until now.
+      The limit is arithmetic on a calendar: 24 months from a recorded action,
+      exact. The plan date is a projection from an average utilisation of 192
+      flight hours a month, so a correct answer may land a day either side and
+      demanding an exact match would fail it for being right by a different
+      route.
+    sources: ["AD 2020-0227R1"]
+    answer_contains: ["TS-IMC"]
+    answer_excludes: ["overdue", "past the limit"]
+    numerics:
+      - name: internal_due_point
+        value: "2028-01-28"
+        tolerance: 2
+      - name: compliance_limit
+        value: "2028-02-29"
+        tolerance: 0
+    tools_expected: [search_directives, get_aircraft, compute_compliance]
+    tools_in_order: true
+
   # --- wrong for the right reason --------------------------------------------
 
   - id: seq-not-applicable-by-type
