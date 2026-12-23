@@ -1399,7 +1399,7 @@ rail tests.
 |----|------|------|------------|--------|
 | T-70 | Eval runner over the annotated set, writing to `eval/results/`. Includes the deterministic checks, which T-72 and T-73 leave in no row: tools, call counts, required and excluded strings, any-of groups, refusals, rail violations | M | T-44, T-50 | done |
 | T-71 | Automatic metrics from the trace: source relevance, cost, latency. **Corrected:** reading the traces found three bugs in what they recorded, so the first work was making the measurements true | M | T-70 | done |
-| T-72 | Rule check for numeric answers within tolerance | S | T-70 | todo |
+| T-72 | Rule check for numeric answers within tolerance. **Corrected:** the set had no tolerant numbers to check, and never asked the calculator for a date | S | T-70 | done |
 | T-73 | Judge for text answers, invention rate, faithfulness vs completeness (scored separately) | M | T-70 | todo |
 | T-74 | Judge validation: hand-score ~20 answers, report the agreement rate, keep or drop the judge | M | T-73 | todo |
 | T-75 | Wilson intervals for rates, mean ± 1.96·SE for means; differences under 2× margin reported as no conclusion | S | T-71 | todo |
@@ -1591,6 +1591,63 @@ T-77. Nothing here asks a model to judge anything.
 
 **State:** cost and latency measured on real work, not merely implemented. 544 tests, plus 74
 slow. 61 annotations, 0 problems.
+
+
+### T-72 findings
+
+**The row's premise was wrong, and checking it was the task.** Three queries of sixty-one
+stated a number, all exact counters read from the registry, all with tolerance zero. Every
+other number in the set is an identifier or a quotation — a serial, a percentage lifted from a
+policy clause, a revision — and none of those wants a tolerance. Building the tolerance check
+alone would have been fitting a lock to a door nobody opened.
+
+**The gap found by looking for its subject.** Tolerance matters where the calculator projects,
+and nothing asked it to. One query of sixty-one reached `compute_compliance` at all, and it
+asked whether an aircraft was overdue — a verdict, not a date. So the capability this system
+exists for, telling an engineer when work falls due, was checked by a single boolean and never
+once by a date it produced. That is a Phase 5 omission surfacing in Phase 7, and it was
+invisible until a metric went looking for numbers to verify.
+
+**A float could not hold the one number that needed tolerance.** `Numeric.value` was a float
+and a due date is not one, so the case the type was written for — its docstring says so
+outright, "a correct answer would fail for being a day out" — was the single case it could not
+express. It now holds a count or an ISO date, with tolerance in days for a date, and the two
+never match each other: 2028 the year and 2028 the flight hours are not the same claim, and a
+check that compared them numerically would have confused them.
+
+**A number is read as answers write it.** 41,280 and 41 280 and 41280 are one count, and a
+check matching one spelling fails a correct answer for its typography. A stated unit is now
+required within the words following the figure, because 24 000 flight cycles and 24 000 flight
+hours are different claims and a check indifferent to which was written would pass an answer
+that swapped them. An unrecognised unit is refused by the validator rather than ignored: an
+unchecked unit means the figure alone satisfies the claim, which is the weaker test quietly
+replacing the stated one.
+
+**A failure says what was said instead.** "Nearest stated 41 820" is a transposed digit and
+"no number stated" is a different fault needing a different fix; a bare false would have
+flattened both.
+
+**The query, and what it establishes.** `seq-due-date-and-limit` asks when AD 2020-0227R1 is
+next due on TS-IMC and what the compliance limit is. Its expectations were taken from running
+the calculator directly: an internal due point of 2028-01-28 projected from 192 flight hours a
+month, and a compliance limit of 2028-02-29, which is exact. Those are different facts, and
+the distinction is the point — quoting the limit alone drops the §3.2 buffer the policy exists
+to impose, and quoting the plan date as the limit invents a deadline a month early. The plan
+date carries a tolerance and the limit does not, for the same reason: one is a projection and
+the other is arithmetic on a calendar.
+
+It passed on its first live run, and well. All three tools in order, every citation sound, the
+rail clean, and both dates not merely present but correctly attributed — the limit to the
+5 000 FH driving interval, the earlier date to the §3.2 buffer. It also passed `whichever:
+"later"`, read from the AD's own wording, which is the argument that makes the calculator
+refuse rather than assume when it is wrong.
+
+**One live pass is weak evidence, and should be read as such.** `seq-group-near-miss` passed
+by hand in Phase 5 and failed in a run against the same expectations. A single sample cannot
+separate "works" from "works often", and this query has exactly one. That is T-75's argument
+arriving for the second time.
+
+**State:** 557 tests, plus 74 slow. 62 annotations, 0 problems.
 
 
 ## Phase 8 — Defence of the design
