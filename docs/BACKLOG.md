@@ -1369,6 +1369,14 @@ no-tool or out-of-scope answer may claim it — a one-tool answer citing nothing
 the tail number, named the three steps it would take, and did not invent an aircraft to
 demonstrate on — restraint on a question that mentions both directives and aircraft.
 
+**Corrected after the fact.** One of this task's own criteria — "no expectation asserts how
+the answer was reached" — was false when the row was closed: two of the four no-tool queries
+required a single synonym, `mandatory` and `EASA`, where several answers are equally correct.
+The checkbox was written here having just catalogued that fault in T-55, and two fresh
+instances went into the file the checkbox governed. Nothing automated catches this: the
+validator sees structure and cannot see that a required word is one of four right answers.
+Only a live run contradicts it, and T-70 then found three more.
+
 **State:** 61 annotations across all seven query types, 0 problems. 482 tests, plus 38 slow
 rail tests.
 
@@ -1389,7 +1397,7 @@ rail tests.
 
 | ID | Task | Size | Depends on | Status |
 |----|------|------|------------|--------|
-| T-70 | Eval runner over the annotated set, writing to `eval/results/` | M | T-44, T-50 | todo |
+| T-70 | Eval runner over the annotated set, writing to `eval/results/`. Includes the deterministic checks, which T-72 and T-73 leave in no row: tools, call counts, required and excluded strings, any-of groups, refusals, rail violations | M | T-44, T-50 | done |
 | T-71 | Automatic metrics from the trace: source relevance, cost, latency | M | T-70 | todo |
 | T-72 | Rule check for numeric answers within tolerance | S | T-70 | todo |
 | T-73 | Judge for text answers, invention rate, faithfulness vs completeness (scored separately) | M | T-70 | todo |
@@ -1402,6 +1410,89 @@ rail tests.
 rate is known.
 
 ---
+
+### T-70 findings
+
+**Executing the set was the whole point, and it paid immediately.** Fourteen of sixty-one
+queries had ever been run when this started. All sixty-one have now run. The first four-query
+smoke test found a rail defect that four phases of testing had not, and the full run found
+two genuine product failures, three more output-rail false positives, three annotations of
+mine asserting a route, a vacuous check in the scorer itself, and a regression introduced
+that same afternoon.
+
+**Two genuine failures, both the same fault.** `one-policy-conflict` answers "which document
+wins when the manual and a directive disagree" with **no tool call at all** — the run that
+reopened T-43, repeated. `par-directive-and-deferral-authority` recites the authority table
+in full without reading the directive it was asked about and without naming the aircraft; its
+10% buffer is right by assuming "standard", and had AD 2011-0229 been an Emergency AD the
+same reasoning would have produced 15% and been wrong. Both answer from the model's own
+knowledge where a tool was needed, and both look authoritative doing it.
+
+**Three false positives in the output rail, each the same shape as the citation defect: the
+rail reading the surface while the trace said otherwise.**
+
+A *caveat* is not a decline. "My tools do not contain the full text of Service Bulletins",
+appended to three correct paragraphs, matched the decline wording and switched the rail off
+for an answer composed entirely by the model. The exemption now requires that the run went
+looking — every existing decline test already searched first, so nothing relied on the old
+behaviour.
+
+A *quoted* threshold is not a computed margin. §4.3 **is** a table of remaining-margin
+brackets, so reciting it necessarily says "remaining margin" while claiming nothing about any
+aeroplane. The rail drew this line for dates — a quoted effective date is not a computed
+deadline — and not for margins. Verdicts still count anywhere; so do counts of hours and
+cycles, because the manual states margins as percentages and never as counters.
+
+The *fleet registry* is a source and said so nowhere. `get_aircraft` emitted no citation at
+all, so every correct answer about a serial or an hour count was recorded sourceless and then
+flagged uncited. Three more fleet queries were sitting in the no-result pile and would have
+failed identically.
+
+**The fix for that last one broke another query the same afternoon.** Matching bare
+`get_aircraft` meant an answer merely *describing* what it would do — "retrieve the serial
+using get_aircraft" — counted as cited with no tool call behind it: the citation-shaped-string
+hole reopened from the other side. The set caught it within one run. No further reasoning
+would have found it, and the reasoning that justified the fix was wrong.
+
+**The scorer was quietly lying, and its correction over-reached.** It checked `refused_by_rail`
+for every refusal case, which passed all eight no-answer queries while asserting nothing and
+printed "the question was not refused" beside the tick. These are not one event: out-of-scope
+is stopped before the agent runs, while a no-answer is in scope, reaches the agent and is
+declined after looking — the rail refusing it would be a fault. Replacing it with the output
+rail's decline vocabulary then failed a correct answer, because two situations wear the
+no-answer label: the corpus cannot say, and the premise is false and the corpus proves it.
+"AD 2012-0064 does not apply to TS-IMB; it explicitly excludes MSN 905" settles the question
+in the negative rather than declining, and the scorer now has its own vocabulary for both.
+
+**Three more annotations asserted a route.** `na-aircraft-not-in-fleet` excluded "applies to
+TS-IMX", which is a substring of the sentence denying it — every form of that claim is, so it
+cannot be excluded by matching text at all. `seq-in-range-no-exception` excluded "21780",
+which a correct answer must name to show the exception does not bite.
+`par-directive-and-deferral-authority` demanded `get_aircraft` and four calls for a question
+that states the aircraft's condition in its own text. That is eight instances of this fault
+across two phases. The test for a narrowing is whether the failure disappears: the last one
+still fails, on the two things genuinely wrong with it.
+
+**A provider failure is not a result, and the run proved it on real failures rather than in
+principle.** Seventeen 503s and 504s across the runs, none of which halted a run, counted as
+a wrong answer, or polluted the pass rate. The fallback model answered several queries — worth
+watching, since it is capped at twenty requests a day.
+
+**What a rail fix costs.** Violations are recorded as the run happens, so a rail change cannot
+be rescored from a stored trace: the query must be asked again or the result is unknown.
+Annotation fixes rescore in place. `--resume` kept failures by default on the grounds that
+re-asking a query the system got wrong changes nothing — true until the cause is fixed, which
+is most of what happened here, so `--retry-failures` was added. The task's own criterion said
+"interrupted **or partly failed**", and only the first half had been built.
+
+**Scope, decided here.** T-72 covers numeric tolerance and T-73 a judge for text, which left
+the deterministic checks in no row at all. They are mechanical, need no judgement, and
+without them a run produces output nobody can act on, so they live here. Nothing that needs a
+model to decide went in.
+
+**State:** 46 pass, 2 genuine failures, 13 outstanding at close pending a retry. 538 tests,
+plus 74 slow. 61 annotations, 0 problems.
+
 
 ## Phase 8 — Defence of the design
 
