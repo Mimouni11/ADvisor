@@ -396,3 +396,29 @@ def test_citing_the_registry_without_reading_it_is_still_caught():
         "(get_aircraft, TS-IMD)."))
 
     assert verdict.violations == ["citation_without_evidence"]
+
+
+def test_naming_a_tool_is_not_citing_it():
+    """A regression introduced by the fix for fleet citations, caught by the
+    eval set within one run.
+
+    The capability answer describes the steps it *would* take — "retrieve the
+    serial using get_aircraft" — with no tool call behind it. Matching the bare
+    tool name made that look cited, which is the citation-shaped-string hole
+    reopened from the other side.
+    """
+    verdict = check(Answer(
+        "Yes, I can. Provide the AD number and the tail number. I will "
+        "retrieve the applicability using search_directives and the serial "
+        "using get_aircraft, then compare them."))
+
+    assert "no_citation" in verdict.violations
+
+
+def test_the_registry_named_as_a_source_still_counts():
+    verdict = check(Answer(
+        "TS-IMD has MSN 1589 (get_aircraft, TS-IMD).",
+        tools=["get_aircraft"],
+        citations=["TS-IMD (fleet registry, as of 2026-12-01)"]))
+
+    assert verdict.ok

@@ -78,9 +78,16 @@ COMPLIANCE_CLAIMS = COMPLIANCE_VERDICTS   # kept: the verdicts are the core
 # The fleet registry is included deliberately: an answer about an aircraft's
 # serial or hours has no directive and no clause to point at, and attributing
 # it to the registry is the whole of the citation available.
+# The tool name alone is not an attribution. Matching bare "get_aircraft"
+# let an answer that merely describes what it *would* do — "retrieve the
+# serial using get_aircraft" — count as cited, with no tool call behind it:
+# the same hole as a citation-shaped string, reopened by the fix for the
+# opposite problem. The registry counts when it is named as the source, which
+# in practice means alongside the aircraft it was read for.
 CITATION = re.compile(
     r"(AD\s*\d{4}-\d{4}|MPM-AD\s*§|PRO-AD-\d+"
-    r"|get_aircraft|fleet registry)", re.I)
+    r"|fleet registry"
+    r"|get_aircraft[,:\s]+[A-Z]{1,2}-[A-Z]{3,4}\b)", re.I)
 
 # The same forms, captured so one reference can be compared with another. The
 # directive pattern keeps the revision suffix, because citing R1 when R2 was
