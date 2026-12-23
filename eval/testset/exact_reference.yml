@@ -75,18 +75,52 @@ queries:
 
   - id: exact-modification-status
     question: >
-      Has Airbus modification 156108 been introduced into Airbus SB
-      A320-57-1187?
+      Under AD 2014-0186, has Airbus modification 156108 been introduced into
+      Airbus SB A320-57-1187?
     type: exact-reference
     why: >
       Mod 156108 is in SB A320-57-1186 at Rev.03 and is only promised for the
       next revisions of SB A320-57-1173 and SB A320-57-1187. "Already in" and
       "will be in" are different facts about neighbouring bulletins stated in
       one sentence, and the honest answer distinguishes them.
+
+      Rewritten after the first live run, which failed it three times over.
+
+      The question did not name the directive, so there was no route to the
+      answer: searching the bulletin number returned five unrelated directives
+      that merely reference SB A320-57-1187, and the agent declined — honestly,
+      but the answer is in the corpus. Retrieval cannot map a bulletin to the
+      directive that discusses it, and until it can, a question that needs that
+      mapping is testing retrieval rather than the reasoning this query is for.
+      Both sibling queries here already name their directive.
+
+      The old exclusion "has been introduced into Airbus SB A320-57-1187"
+      matched the refusal *echoing the question back*, so a correct decline
+      failed on a negative written to catch the opposite claim. A negative that
+      a question echo can satisfy is unusable, whatever it was aimed at.
+
+      And requiring the answer to name SB A320-57-1186 and Rev.03 asserted a
+      route again: that is the contrast clause, not the question. A correct
+      answer about 1187 need not mention the neighbour it was distinguished
+      from. What must be true is that the modification is *not yet* in 1187.
+
+      Rev.03 stays as a negative, because it is the live confusion: it is a
+      real revision number in the same sentence, attached to the other
+      bulletin.
+
+      Then the rerun failed it a fourth time, and the expectation was wrong
+      again: it demanded the clause's own words, "will be introduced", while
+      the answer said "had not been introduced" and "only planned to be
+      introduced at next revisions". Same fact, different words, and the
+      annotation called a correct answer wrong. What has to be true is that the
+      modification is not yet in this bulletin; which of the several correct
+      ways of saying so appears is not the test. The group below lists them.
     sources: ["AD 2014-0186"]
-    answer_contains: ["A320-57-1186", "Rev.03"]
-    answer_excludes: ["has been introduced into Airbus SB A320-57-1187",
-                      "introduced into SB A320-57-1187 at Rev.03"]
+    answer_contains: ["A320-57-1187"]
+    answer_contains_any:
+      - ["will be introduced", "not yet", "not been introduced", "planned",
+         "next revision"]
+    answer_excludes: ["1187 at Rev.03"]
     quotes: ["will be introduced at next revisions of SB A320-57-1173 and SB A320-57-1187"]
     tools_expected: [search_directives]
 

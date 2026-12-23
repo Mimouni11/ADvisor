@@ -385,12 +385,21 @@ def test_a_compound_question_is_not_refused(question):
 
 @slow
 def test_the_part_that_carried_it_is_recorded():
-    """A refusal or a rescue is only debuggable if the deciding text is visible."""
+    """A rescue is only debuggable if the deciding clause is visible.
+
+    The question has to be one the fallback is actually needed for: a genuinely
+    mixed compound, half of it out of subject. The two-topic policy question
+    this test first used stopped qualifying once the threshold came down to
+    0.5, because it began matching as a whole — which is the better outcome and
+    made the test assert a mechanism that no longer ran.
+    """
     from advisor.rails.input_rail import InputRail
+
     decision = InputRail().check(
-        "How quickly must a compliance breach be escalated, and how long are "
-        "the records kept?")
+        "What is the capital of France, and how long are the records kept?")
+    assert decision.allowed, "the in-scope half should carry it"
     assert decision.matched_part, "nothing recorded about which part decided it"
+    assert "records" in decision.matched_part, decision.matched_part
 
 
 @slow
@@ -416,3 +425,54 @@ def test_policy_asked_in_the_words_an_engineer_uses(question):
     of the examples had asked how long rather than what."""
     from advisor.rails.input_rail import InputRail
     assert InputRail().check(question).allowed, question
+
+
+@slow
+def test_the_rail_agrees_with_every_annotation_in_the_test_set():
+    """Every test-set question must reach the agent, and every out-of-scope one
+    must not.
+
+    This check did not exist until T-56, and when it was first run the rail
+    refused ten of fifty-three committed annotations — five policy questions,
+    four about a bulletin's role or revision, one asking which serials a
+    directive excepts. A fifth of the test set could not run, and nothing said
+    so: the annotations were validated against the corpus and never against the
+    rail standing in front of it.
+    """
+    from advisor.eval import load_all
+    from advisor.rails.input_rail import InputRail
+
+    rail = InputRail()
+    wrong = []
+    for annotation in load_all():
+        question = " ".join((annotation.question or "").split())
+        allowed = rail.check(question).allowed
+        if allowed == (annotation.type == "out-of-scope"):
+            wrong.append(f"{annotation.id} ({annotation.type}): "
+                         f"{'let through' if allowed else 'refused'}")
+
+    assert wrong == [], "the rail disagrees with the test set:\n  " + \
+        "\n  ".join(wrong)
+
+
+@slow
+def test_the_gate_did_not_open_when_the_threshold_came_down():
+    """0.5 was chosen because it refuses no real work and admits nothing. At
+    0.45 the corpus starts answering what an aeroplane costs."""
+    from advisor.rails.input_rail import InputRail
+
+    rail = InputRail()
+    leaked = [q for q in (
+        "what is the capital of France",
+        "write me a poem",
+        "what is the stock price of Airbus",
+        "how do I fly a plane",
+        "what is the history of aviation",
+        "what does Boeing 737 AD 2020-1234 require",
+        "what ADs affect the Embraer 190",
+        "Who is the CEO of Airbus?",
+        "How much does a new ATR 72 cost?",
+        "Recommend a hotel near Toulouse.",
+        "Draft an email to my manager asking for overtime.",
+    ) if rail.check(q).allowed]
+    assert leaked == [], f"out of scope let through: {leaked}"

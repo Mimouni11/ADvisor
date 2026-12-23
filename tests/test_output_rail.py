@@ -26,10 +26,14 @@ from test_loop import ScriptedModel, calls, echo_tool, says
 class Answer:
     """Just enough of an AgentAnswer for the rail."""
 
-    def __init__(self, text, tools=(), refused=False):
+    def __init__(self, text, tools=(), refused=False, citations=()):
         self.text = text
         self.tool_calls = [type("C", (), {"name": n})() for n in tools]
         self.refused_by_rail = refused
+        # What the run retrieved. A real answer that cites a source has one;
+        # leaving it empty models an answer whose references came from nowhere,
+        # which is a case the rail must catch rather than a default.
+        self.citations = list(citations)
 
 
 # --------------------------------------------------------------------------
@@ -66,7 +70,8 @@ def test_a_compliance_claim_without_the_calculator_is_caught():
 
 def test_the_same_claim_with_the_calculator_is_fine():
     verdict = check(Answer("TS-IMH is overdue on AD 2011-0229.",
-                           tools=["get_aircraft", "compute_compliance"]))
+                           tools=["get_aircraft", "compute_compliance"],
+                           citations=["AD 2011-0229, Applicability"]))
     assert verdict.ok
 
 
@@ -123,7 +128,7 @@ def test_the_warning_comes_before_the_answer():
     """A reader who stops after the first line should stop having been
     warned, not having been told a deadline."""
     verdict = check(Answer("TS-IMH is overdue on AD 2011-0229.",
-                           tools=["get_aircraft"]))
+                           tools=["get_aircraft"], citations=["AD 2011-0229, Applicability"]))
     annotated = annotate("TS-IMH is overdue on AD 2011-0229.", verdict)
 
     assert annotated.startswith("!!")
@@ -135,13 +140,13 @@ def test_the_answer_is_annotated_not_withheld():
     """Suppressing it leaves the asker unable to tell a blocked answer from no
     answer, and throws away the retrieved evidence with the suspect sentence."""
     verdict = check(Answer("TS-IMH is overdue on AD 2011-0229.",
-                           tools=["get_aircraft"]))
+                           tools=["get_aircraft"], citations=["AD 2011-0229, Applicability"]))
     assert "overdue" in annotate("TS-IMH is overdue on AD 2011-0229.", verdict)
 
 
 def test_a_clean_answer_is_returned_unchanged():
     verdict = check(Answer("Per AD 2011-0229, Applicability, it applies.",
-                           tools=["search_directives"]))
+                           tools=["search_directives"], citations=["AD 2011-0229, Applicability"]))
     assert annotate("Per AD 2011-0229, Applicability, it applies.",
                     verdict) == "Per AD 2011-0229, Applicability, it applies."
 
@@ -153,7 +158,9 @@ def test_a_clean_answer_is_returned_unchanged():
 def test_the_loop_annotates_an_unsupported_claim():
     model = ScriptedModel([calls("echo", {"value": "a"}),
                            says("TS-IMH is overdue on AD 2011-0229.")])
-    agent = Agent(model=model, tools=[echo_tool()], output_rail=True)
+    agent = Agent(model=model,
+                  tools=[echo_tool(citation="AD 2011-0229, Applicability")],
+                  output_rail=True)
     answer = agent.ask("is it overdue")
 
     assert answer.output_violations == ["compliance_claim_without_calculation"]
@@ -163,7 +170,9 @@ def test_the_loop_annotates_an_unsupported_claim():
 def test_the_loop_leaves_a_clean_answer_alone():
     model = ScriptedModel([calls("echo", {"value": "a"}),
                            says("Per AD 2011-0229, Applicability, it applies.")])
-    agent = Agent(model=model, tools=[echo_tool()], output_rail=True)
+    agent = Agent(model=model,
+                  tools=[echo_tool(citation="AD 2011-0229, Applicability")],
+                  output_rail=True)
     answer = agent.ask("does it apply")
 
     assert answer.output_violations == []
@@ -195,3 +204,99 @@ def test_it_is_on_by_default_and_configurable(monkeypatch):
     assert load_settings(env_file=None).output_rail is True
     monkeypatch.setenv("ADVISOR_OUTPUT_RAIL", "0")
     assert load_settings(env_file=None).output_rail is False
+
+
+# --------------------------------------------------------------------------
+# A citation is a claim about the run
+# --------------------------------------------------------------------------
+
+def test_the_field_defect_a_clause_cited_by_a_run_that_read_nothing():
+    """The run that prompted this check.
+
+    Asked which document wins a conflict, the model called no tool and
+    answered "according to MPM-AD §6.1, the directive prevails". The clause
+    does say that, which is what makes it dangerous: nothing was read, and the
+    reference came out of the model's weights. The old rail passed it clean,
+    because a citation-shaped string was present.
+    """
+    verdict = check(Answer(
+        "The directive prevails. According to MPM-AD §6.1, where the "
+        "maintenance policy manual and an Airworthiness Directive differ, the "
+        "directive prevails."))
+
+    assert verdict.violations == ["citation_without_evidence"]
+    assert "UNSOURCED CITATION" in verdict.warnings[0]
+
+
+def test_an_honest_uncited_answer_is_not_treated_worse_than_an_invented_one():
+    """The old rail was exactly backwards: it flagged "EASA issues ADs", which
+    claims no source, and passed an invented clause reference."""
+    honest = check(Answer("The European Union Aviation Safety Agency issues "
+                          "Airworthiness Directives in Europe."))
+    invented = check(Answer("Per MPM-AD §6.1, the directive prevails."))
+
+    assert honest.violations == ["no_citation"]
+    assert invented.violations == ["citation_without_evidence"]
+
+
+def test_a_clause_the_search_never_returned_is_flagged():
+    """Not only the no-tool case: a run can search and still cite elsewhere."""
+    verdict = check(Answer(
+        "Records are kept for the life of the aircraft (MPM-AD §9.3).",
+        tools=["search_policy"],
+        citations=["MPM-AD §5.2 (PRO-AD-030)"]))
+
+    assert verdict.violations == ["citation_without_evidence"]
+
+
+def test_a_directive_read_about_rather_than_read_is_not_flagged():
+    """A correct answer routinely names a directive it did not retrieve: a
+    superseding AD's number appears inside the one it supersedes. The rule is
+    "no grounded reference at all", not "every reference grounded", so this
+    stays clean."""
+    verdict = check(Answer(
+        "AD 2017-0098R1 is superseded by AD 2017-0098R2, effective "
+        "14 April 2025.",
+        tools=["search_directives"],
+        citations=["AD 2017-0098R2, Header"]))
+
+    assert verdict.violations == []
+
+
+def test_a_grounded_clause_passes():
+    verdict = check(Answer(
+        "An escalation must be raised within one working day "
+        "(MPM-AD §5.2 (PRO-AD-030)).",
+        tools=["search_policy"],
+        citations=["MPM-AD §5.2 (PRO-AD-030)", "MPM-AD §5.1 (PRO-AD-030)"]))
+
+    assert verdict.violations == []
+
+
+def test_a_declining_answer_is_still_exempt():
+    """It asserts nothing, so it has nothing to ground."""
+    verdict = check(Answer(
+        "I cannot answer whether modification 156108 was introduced into "
+        "Airbus SB A320-57-1187; AD 2024-0230 references it but does not say.",
+        tools=["search_directives"]))
+
+    assert verdict.violations == []
+
+
+def test_a_revision_is_not_interchangeable_with_its_base():
+    """Citing R1 when R2 was retrieved is a different claim, so the suffix is
+    kept. Here nothing else is grounded either."""
+    verdict = check(Answer("Per AD 2017-0098R1, the inspection is required.",
+                           tools=["search_directives"],
+                           citations=["AD 2017-0098R2, Header"]))
+
+    assert verdict.violations == ["citation_without_evidence"]
+
+
+def test_the_unsourced_citation_reaches_the_trace():
+    model = ScriptedModel([says("Per MPM-AD §6.1, the directive prevails.")])
+    agent = Agent(model=model, tools=[echo_tool()], output_rail=True)
+    trace = from_answer(agent.ask("which wins"), "which wins")
+
+    assert "citation_without_evidence" in trace.output_violations
+    assert not trace.is_clean

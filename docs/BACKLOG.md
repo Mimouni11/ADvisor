@@ -673,6 +673,50 @@ primary failing slowly — a slow primary read as a slow fallback, which would h
 anyone debugging the wrong model. The refused primary is now its own record with its own
 timing and error. That is the second time the trace misled by being tidier than the truth.
 
+**Reopened by T-56.** Half of this task was not done, and the row said it was. "No deadline
+without a calculator result" was implemented properly — it compares the claim against the
+tool calls. "The answer cites sources" was implemented as `CITATION.search(text)`: whether
+something citation-shaped appears. Nothing compared the reference to the run.
+
+It was found in the field, by a query from the test set. Asked which document wins when the
+maintenance manual and a directive disagree, the model called **no tool at all** and
+answered "according to MPM-AD §6.1, the directive prevails". §6.1 does say that. That is
+what makes it the worst failure this system can produce: the clause number is right, the
+paraphrase is right, nothing was read, and the reference came out of the model's weights.
+An engineer reading the answer cannot tell. The rail printed no warning.
+
+**The rail was exactly backwards.** Two honest no-tool answers in the same session — "EASA
+issues Airworthiness Directives in Europe" — were flagged UNCITED and banner-warned, because
+they claimed no source. The fabricated clause reference passed clean, because it looked
+cited. The rail punished candour and rewarded a convincing surface.
+
+**The loop had been recording this the whole time.** `answered_without_evidence` exists on
+the answer and in the trace, and its docstring reads "Composed from the model alone. T-43
+decides what to do about it." T-43 never decided. `ask.py` printed "answered with no tool
+call — this is the model talking" beneath an answer the rail had just called clean.
+
+**The check compares references, not presence.** Directive, clause and procedure references
+in the answer are matched against the labels of what the run actually retrieved. The rule is
+deliberately *no grounded reference at all*, rather than *every reference grounded*: a
+correct answer routinely names a directive it read about rather than read, since a
+superseding AD's number appears inside the directive it supersedes — the T-50 lesson — and
+the strict rule would fire on good answers. It catches more than the no-tool case: an answer
+that searches policy and then cites a clause the search never returned is flagged too.
+Validated against the six stored traces with no false positives.
+
+**Four existing tests failed, and all four were fixture bugs.** The `Answer` stub carried no
+citations and the scripted tool returned none, so every cited answer in the suite looked
+ungrounded. The fixtures now carry the sources their text cites, which is what a real run
+looks like. The stub does not default to "grounded": an empty citation list is a case the
+rail must catch, not a convenience for tests.
+
+**The live suite was blind to this too.** `tests/test_agent_end_to_end.py` skips with "the
+model answered without searching directives" — treating an answer composed from the model
+alone as *not a result* rather than as a fault. Both guards appeared to cover this and
+neither did. Left as it is for now and recorded here; T-73 measures invention rate, but
+measuring is not preventing.
+
+
 ### T-42 findings
 
 **Installing NeMo cost nothing it was feared to cost.** The `rails` extra was separated
@@ -956,7 +1000,7 @@ run in parallel with corpus collection while Phase 1 is blocked.
 | T-40 | LangGraph agent: tool loop, state within and across requests, fixed step cap | L | T-30..T-35 | **done** |
 | T-41 | System prompt + tool-choice guidance; aircraft type passed from `get_aircraft` into `search_directives` | M | T-40 | **done** |
 | T-42 | Input rail (NeMo Guardrails): refuse out-of-scope before the agent runs | M | T-40 | **done** |
-| T-43 | Output rail: answer cites sources; no deadline stated without a calculator result | M | T-40 | **done** |
+| T-43 | Output rail: answer cites sources; no deadline stated without a calculator result. **Reopened by T-56:** "cites sources" had been implemented as "a citation-shaped string is present", so an invented clause reference passed; now checked against what the run retrieved | M | T-40 | **done** |
 | T-44 | Run trace: tool calls, documents cited, model calls, latency — the input to the metrics | S | T-40 | **done** |
 
 ---
@@ -971,7 +1015,7 @@ run in parallel with corpus collection while Phase 1 is blocked.
 | T-53 | 6 no-answer queries — non-applicable AD, aircraft not in fleet, plus **1–2 gap SBs**. **Corrected:** `sb_gaps.csv` narrows the search but does not settle it; every bulletin used was verified across all its mentions | S | T-15, T-11 | done |
 | T-54 | 6 exact-reference queries — **described** SBs, the A320 near-identical pairs (`A320-57-1186`/`1187`, `A320-25-1557`/`25A1555`), and the revision suffix. **Corrected:** no AD is held at more than one revision, so R1 vs R2 cannot be a retrievable pair; the suffix itself is testable instead, and sharper. **From T-23b:** no bulletin has a chunk of its own, so "what does SB X require?" belongs to T-53 | S | T-11 | done |
 | T-55 | 6 parallel composite queries — several independent lookups. **Corrected:** the fleet cannot be enumerated, so the queries name the two or three aircraft they compare rather than asking about "the fleet" | S | T-13, T-15 | done |
-| T-56 | 4 no-tool + 4 out-of-scope queries | S | — | todo |
+| T-56 | 4 no-tool + 4 out-of-scope queries. **Corrected:** the out-of-scope four must not be examples in `rails.co`; the one pre-existing out-of-scope annotation tests the rail against its own training data | S | — | done |
 
 Every expected answer is hand-checked against the source document or registry field.
 If time allows, the small types (4–6 queries) get paraphrase duplicates rather than new
@@ -1273,6 +1317,62 @@ manual encodes and more than the annotation asked for.
 **State:** 53 annotations, 0 problems. 477 tests, plus 48 slow.
 
 
+### T-56 findings
+
+**The rail was refusing a fifth of the test set, and nothing said so.** Checking every
+annotation against the rail is a check that did not exist until this task, and the first
+run of it found ten of fifty-three committed queries refused: five policy questions from
+T-51, four about a bulletin's role or revision from T-54, and one asking which serials a
+directive excepts. The annotations had been validated against the corpus and never against
+the rail standing in front of it. Every live run through Phase 5 happened to use a question
+that passed, which is how it stayed hidden through four tasks.
+
+**The fourth round of adding examples was the wrong fix, so the threshold was measured
+instead.** Across all 52 in-scope queries and 16 out-of-scope probes, with identifiers
+generalised and compounds split:
+
+| threshold | in-scope refused | out-of-scope let through |
+|---|---|---|
+| 0.6 | 10/52 | 0/16 |
+| 0.5 | 4/52 | 0/16 |
+| 0.45 | 0/52 | 1/16 |
+| 0.35 | 0/52 | 2/16 |
+
+0.5 with the four phrasings it still missed refuses nothing real and admits nothing. Below
+that the gate opens, and the first thing through is "how much does a new ATR 72 cost" — now
+a test case in its own right, as the canary for that boundary. Both numbers are pinned by
+tests rather than left to the next person to rediscover.
+
+**The pre-existing out-of-scope annotation tests the rail against itself.** It asks for the
+capital of France, which is a training example in `rails.co`. None of T-56's four appears
+there: a corporate question, a commercial one, a travel request and an unrelated writing
+task, each naming something genuinely associated with the subject — Airbus, an ATR 72,
+Toulouse, a manager who approves things — so the rail has to decide on subject rather than
+vocabulary.
+
+**A field that reads as an assertion and is not one.** All eight queries were first written
+with `tool_calls_expected: 0`, meaning no tool may be called. The field treats 0 as "not
+stated", so it asserted nothing while looking like it did, and a runner would have read the
+eight as unspecified. Forbidding every tool is the real statement, and the validator now
+requires a no-tool query to forbid all four and expect none.
+
+**A no-tool answer trips the output rail every time, and should.** Both live runs came back
+with no citation and the banner saying "this is the model talking" — which is true: EASA's
+name came from the model, not the corpus. The rail cannot tell an answer that needed no
+evidence from one that should have had it, and warning on general knowledge is much the
+safer of those two errors, so the rail was left alone. What changed is the annotation:
+`expects_uncited` records the expected flag, because a runner counting output violations
+would otherwise fail all four no-tool queries for behaving exactly as designed. Only a
+no-tool or out-of-scope answer may claim it — a one-tool answer citing nothing is a fault.
+
+**Both runs pass.** Zero tool calls each. The capability question asked for the AD number and
+the tail number, named the three steps it would take, and did not invent an aircraft to
+demonstrate on — restraint on a question that mentions both directives and aircraft.
+
+**State:** 61 annotations across all seven query types, 0 problems. 482 tests, plus 38 slow
+rail tests.
+
+
 ## Phase 6 — Model selection
 
 | ID | Task | Size | Depends on | Status |
@@ -1360,10 +1460,11 @@ model rather than asserted, a trace of everything it did, an input rail refusing
 out of subject before anything runs, and an output rail checking the answer against the run
 that produced it.
 
-**Phase 5 has started.** T-50 through T-55 are done: the annotation format, a validator
+**Phase 5 is complete.** T-50 through T-56 are done: the annotation format, a validator
 that checks every expectation against the real index and fleet rather than only against
-itself, 16 one-tool queries, 12 sequential composites, 6 no-answer, 6 exact-reference and
-6 parallel composite queries. 53 annotations, 0 problems.
+itself, 16 one-tool queries, 12 sequential composites, 6 no-answer, 6 exact-reference,
+6 parallel composite, 4 no-tool and 4 out-of-scope queries. 61 annotations across all
+seven types, 0 problems.
 
 T-52 confirmed that the research is the work, not the YAML. Its stated premise — queries
 built on the exemption-only bulletins — turned out to be unbuildable, because none of those
