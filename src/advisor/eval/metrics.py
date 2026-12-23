@@ -23,10 +23,14 @@ answered the run.
 **A run that produced no result enters no average.** A 503 exercised nothing and
 its wall time is the provider's timeout.
 
-**The first query of a process pays for the index.** Loading the embedder and
-the reranker costs about ten seconds, once. Charging it to whichever query
-happened to be first would describe the ordering rather than the system, so
-that query is marked cold and averages are taken over the warm ones.
+**The first query of a process pays for the indexes, and there are two.** The
+rail builds its embedding index on the first question it sees, about two
+seconds; retrieval loads the embedder and the reranker on the first search,
+about ten. These fall on different queries — a run whose first question is
+refused pays the rail's cost there and the retrieval cost later — so both are
+marked cold and averages are taken over the warm ones. Charging either to
+whichever query happened to be first would describe the ordering rather than
+the system.
 """
 
 from __future__ import annotations
@@ -224,6 +228,13 @@ def summarise(queries: list[QueryMetrics]) -> dict:
         row["recall"] = _mean(row["recall"])
         row["precision"] = _mean(row["precision"])
 
+    # Traces that contradict themselves. A run cannot spend longer waiting on
+    # models than it took, and when the loop charged a failed primary's time
+    # twice, fifty-five traces carried ten such impossibilities with nothing
+    # saying so. A figure that can be checked against itself should be.
+    impossible = [q.id for q in counted
+                  if q.model_seconds > q.seconds + 0.01]
+
     recalls = [q.relevance.recall for q in counted
                if q.relevance.recall is not None]
     precisions = [q.relevance.precision for q in counted
@@ -235,6 +246,7 @@ def summarise(queries: list[QueryMetrics]) -> dict:
         "no_result": len(queries) - len(counted),
         "cold": [q.id for q in counted if q.cold],
         "fallback_answered": [q.id for q in counted if q.used_fallback],
+        "inconsistent": impossible,
         "relevance": {"n": len(recalls), "recall": _mean(recalls),
                       "precision": _mean(precisions)},
         "latency_warm": latency(warm),
@@ -287,12 +299,20 @@ def read_run(directory, annotations=None) -> tuple[list[QueryMetrics], dict]:
             continue
     traces.sort(key=lambda t: t.started_at or "")
 
-    # The first query of a process pays to load the embedder and the reranker.
-    cold_id = ""
+    # Two one-off loads, landing on two different queries: the rail's index on
+    # the first question of the process, retrieval's models on the first
+    # search. A run that opens with a refusal pays them a long way apart.
+    cold_ids: set[str] = set()
+    for trace in traces:
+        annotation = by_question.get(normalise(trace.question))
+        if annotation:
+            cold_ids.add(annotation.id)
+            break
     for trace in traces:
         if trace.tool_calls:
             annotation = by_question.get(normalise(trace.question))
-            cold_id = annotation.id if annotation else ""
+            if annotation:
+                cold_ids.add(annotation.id)
             break
 
     queries: list[QueryMetrics] = []
@@ -304,7 +324,7 @@ def read_run(directory, annotations=None) -> tuple[list[QueryMetrics], dict]:
         seen.add(annotation.id)
         queries.append(read_query(
             annotation, trace, outcomes.get(annotation.id, ""),
-            cold=annotation.id == cold_id))
+            cold=annotation.id in cold_ids))
 
     # Queries the provider ate have a recorded outcome and no trace at all.
     for query_id, outcome in outcomes.items():
