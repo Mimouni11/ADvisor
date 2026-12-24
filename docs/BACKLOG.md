@@ -1402,9 +1402,9 @@ rail tests.
 | T-72 | Rule check for numeric answers within tolerance. **Corrected:** the set had no tolerant numbers to check, and never asked the calculator for a date | S | T-70 | done |
 | T-73 | Judge for text answers, invention rate, faithfulness vs completeness (scored separately). **Corrected:** the trace held no evidence to judge against, so capturing it came first | M | T-70 | done |
 | T-74 | Judge validation: hand-score ~20 answers, report the agreement rate, keep or drop the judge | M | T-73 | **harness done, measurement outstanding** |
-| T-75 | Wilson intervals for rates, mean ± 1.96·SE for means; differences under 2× margin reported as no conclusion | S | T-71 | todo |
-| T-76 | Per-query-type report with margins | M | T-75 | todo |
-| T-77 | Failure diagnosis from traces: wrong tool, repeated call, no conclusion, wrong type retrieved | M | T-76 | todo |
+| T-75 | Wilson intervals for rates, mean ± 1.96·SE for means; differences under 2× margin reported as no conclusion. **Corrected:** bounds had to be cut at values the quantity cannot take | S | T-71 | done |
+| T-76 | Per-query-type report with margins | M | T-75 | done |
+| T-77 | Failure diagnosis from traces. **Corrected:** two of the four categories never occur in 62 traces, and the dominant fault was not among them | M | T-76 | done |
 
 **T-74 gates T-73's output.** No judge score goes into the report before the agreement
 rate is known.
@@ -1797,6 +1797,65 @@ encouraging and is one data point.
 
 **State:** 591 tests, plus 74 slow. 62 annotations, 0 problems. One complete run on disk,
 awaiting 25 verdicts and an hour of reading.
+
+
+### T-75 to T-77 findings
+
+Taken as one branch because they are one thing: a figure, the margin that says how much to
+trust it, and the reason behind it.
+
+**A rate without a margin was claiming more than this set can support.** Per-type counts run
+from 4 to 17. Five out-of-scope refusals out of five reads as a 100% refusal rate and is
+consistent with anything from 57% upwards. The normal approximation is no help at the extremes,
+where it gives a margin of zero — a false precision worse than no margin at all — so rates use
+Wilson's interval, which behaves at 0 and at 1 and at small n.
+
+**The first report I printed contained impossible numbers.** Latency intervals reached minus 18
+seconds. The normal interval knows nothing about time being positive, and a bound no
+measurement could take discredits every honest figure beside it. Intervals are now cut at
+bounds the quantity cannot pass, and the cut is marked, because a truncated interval is no
+longer symmetric and a reader is owed that.
+
+**The same report printed `recall 1 ±0`.** Seven observations all at 1.0 give zero variance and
+a margin of zero, which reads as certainty: it is the 5-of-5 fallacy arriving through a mean
+instead of a proportion. Identical observations bound the spread, not the truth, so it now says
+"all 7 the same" and leaves the reader to judge what that is worth.
+
+**What the report shows, which no overall rate could.** `sequential-composite` passes 80%
+[55–93%] with recall 1.0 on every one of its fifteen queries. Retrieval finds the evidence every
+time and the reasoning over it fails. That is the finding this evaluation exists to make, and it
+is only visible per type. The margins also make clear that 80% against `one-tool`'s 94% is **no
+conclusion** at these counts rather than a real gap, which an unmargined table would have
+presented as a difference worth explaining.
+
+**The judge's columns are absent and say so.** Printing them before T-74 reports an agreement
+rate would defeat the gate; omitting them quietly would hide that a gate exists.
+
+**T-77's categories were guesses, and 62 traces refuted two of them.** No run repeated an
+identical call. None ran out of steps — the deepest used four of six, so the cap is generous and
+"no conclusion from exhaustion" describes nothing. Meanwhile the dominant fault was not in the
+list at all: eleven traces made no tool call, of which nine were right to (five refusals, four
+no-tool queries) and two were the fault. Both recorded tool errors were `unknown_tail_number` on
+the two queries written to test unknown aircraft — correct behaviour, not failures. Categories
+written before a system runs describe the system imagined rather than the one built.
+
+**The diagnosis exonerated the worst failure in the project, and that was the most useful thing
+it did.** I gave it a category called "the expectation looks wrong, not the answer", and it filed
+`seq-group-catch-all` there — the clause inversion, fully cited and correctly retrieved,
+reported as a bad test. Whether the answer or the expectation is at fault cannot be read from a
+trace: this project has produced both, and they leave identical traces. Three of this run's five
+failures sit in that bucket. It now reports them as indistinguishable and names what separates
+them, which is a judge's verdict — the plainest argument yet for finishing T-74, arrived at by
+building something that needed it.
+
+**Diagnosis re-scores rather than trusting the record.** A check fixed after a run leaves every
+earlier verdict stale, so the diagnosis scores each trace again before reading it: this run's
+results file says seven failures and the diagnosis finds five, the other two having been fixed
+yesterday. The same staleness still affects the scoreboard, which has no way to re-score without
+paying the provider again, and that remains unaddressed.
+
+**State:** 617 tests, plus 74 slow. 62 annotations, 0 problems. Phase 7 complete but for T-74's
+measurement.
 
 
 ## Phase 8 — Defence of the design
