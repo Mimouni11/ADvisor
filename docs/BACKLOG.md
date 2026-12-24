@@ -1401,7 +1401,7 @@ rail tests.
 | T-71 | Automatic metrics from the trace: source relevance, cost, latency. **Corrected:** reading the traces found three bugs in what they recorded, so the first work was making the measurements true | M | T-70 | done |
 | T-72 | Rule check for numeric answers within tolerance. **Corrected:** the set had no tolerant numbers to check, and never asked the calculator for a date | S | T-70 | done |
 | T-73 | Judge for text answers, invention rate, faithfulness vs completeness (scored separately). **Corrected:** the trace held no evidence to judge against, so capturing it came first | M | T-70 | done |
-| T-74 | Judge validation: hand-score ~20 answers, report the agreement rate, keep or drop the judge | M | T-73 | todo |
+| T-74 | Judge validation: hand-score ~20 answers, report the agreement rate, keep or drop the judge | M | T-73 | **harness done, measurement outstanding** |
 | T-75 | Wilson intervals for rates, mean ± 1.96·SE for means; differences under 2× margin reported as no conclusion | S | T-71 | todo |
 | T-76 | Per-query-type report with margins | M | T-75 | todo |
 | T-77 | Failure diagnosis from traces: wrong tool, repeated call, no conclusion, wrong type retrieved | M | T-76 | todo |
@@ -1724,6 +1724,79 @@ report before the agreement rate is known.
 
 **State:** 575 tests, plus 74 slow — the slow suite run in full for this task, since it changed
 the agent loop: 70 passed, 4 skipped, 16m30s. 62 annotations, 0 problems.
+
+
+### T-74 findings
+
+**Not closed, and deliberately not.** Seven of nine criteria are met: the sampling, the blind
+scoring, the stored reference, chance-corrected agreement, both dimensions apart, both
+directions of disagreement named, the suite. The two outstanding ones are the deliverable — the
+sample judged, and the keep-or-drop rule applied — and both need a person reading answers
+against their evidence. Marking this done would un-gate T-73's figures on the strength of a
+harness rather than a measurement, which is the opposite of what the gate is for. **No judge
+figure may be reported until the rate exists.**
+
+The scoring cannot be delegated. The judge's prompt, the annotations and the corpus
+expectations all came from one place; a second model scoring the same answers measures how far
+two models built from the same materials agree with each other, which is not the question.
+
+**Raw agreement would have flattered a judge that reads nothing, and the test says so.** A
+judge answering "faithful" to everything, against a person who found two inventions in twenty,
+scores raw 0.9 — and chance-corrected 0.0, which the rule refuses to report. That is the whole
+argument for not leading with raw agreement, demonstrated rather than asserted.
+
+**Perfect agreement on one class is undecided, not perfect.** When both call every answer
+faithful, observed and expected agreement are both 1 and the correction is 0/0. Reporting 1.0
+there would claim a flawless judge on a sample containing nothing to be right about; reporting
+0.0 would claim the reverse. It says neither, and says why.
+
+**The rule I wrote was stricter than the rule that was agreed, and the test caught it.** The
+agreed rule had two independent parts: a reporting tier from the agreement rate, and a separate
+bar on supporting a safety claim. I collapsed them, so a single waved-through claim barred the
+judge from being reported at all. They are now separate findings — a judge may be reportable
+and still barred, which is the likely outcome and is not a contradiction. The tier answers
+whether it may be printed; the bar answers whether it may be leaned on.
+
+**Judging the whole run to compare a quarter of it.** The sample was drawn from the judged set,
+which forced judging all 62 answers before 25 could be compared, and the other 37 verdicts
+would never have been read. The sample is now drawn from the run and fixed by a seed, so only
+the sample is judged, the cost falls from 62 model calls to 25, and the same answers can be
+drawn again after a re-judge.
+
+**The run this will be scored against.** The first complete run of the set: 62 queries, none
+lost to the provider, 49 carrying evidence. The 13 without called no tool, which is itself the
+thing being judged — an answer asserting facts with nothing in front of it is the plainest
+faithfulness failure there is, and the judge is told so rather than handed a blank.
+
+**Two expectations of mine were wrong, and one would have poisoned the measurement.**
+
+`seq-due-date-and-limit` forbade the word "overdue" and the correct answer says "within plan
+(not overdue)", so a right answer failed for denying the thing it was asked about. That is the
+same mistake as `na-aircraft-not-in-fleet` expecting an answer not to contain "applies to
+TS-IMX" when its denial says exactly that — repeated a day after fixing it.
+
+`one-fleet-cycles` was stamped UNCITED although it cited the registry correctly. The rail
+required the tail number beside the tool name, so "31 204 flight cycles (get_aircraft, TS-IMA)"
+counted and "TS-IMA has 31 204 flight cycles (get_aircraft)" did not, though both name the
+aircraft and both rest on the same call. **The banner is prepended to the answer text, which is
+what the judge reads**, so a false accusation of being unsourced would have sat inside the
+sample and plausibly produced a false "unfaithful". The rule now keys on whether an aircraft is
+named at all, which is what separates a source from a boast — "retrieve the serial using
+get_aircraft" names none. Third pass over this rule: T-71 made the registry citable, narrowing
+it stopped a bare tool name counting, and that narrowing made the check depend on bracket
+placement. Each fix corrected the previous overcorrection.
+
+**A fixed check leaves every earlier verdict stale.** Both corrections above left recorded
+outcomes that no longer match what the checks say, and the only way to refresh one is to pay
+the provider to answer the question again. The traces hold the answer, the evidence and the
+tool calls, so re-scoring is pure computation — but nothing exposes it. Worth a row of its own.
+
+**What this still does not establish.** Everything above is machinery. The judge has one
+verdict, on one query, from the model that wrote the answer, and it convicted itself — which is
+encouraging and is one data point.
+
+**State:** 591 tests, plus 74 slow. 62 annotations, 0 problems. One complete run on disk,
+awaiting 25 verdicts and an hour of reading.
 
 
 ## Phase 8 — Defence of the design
