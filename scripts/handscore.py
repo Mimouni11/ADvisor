@@ -36,8 +36,8 @@ for stream in (sys.stdout, sys.stderr):
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from advisor.eval.agreement import (KNOWN_CASES, agree,  # noqa: E402
-                                    decide, pair_scores, read_jsonl,
-                                    scores_file)
+                                    decide, draw_sample, pair_scores,
+                                    read_jsonl, scores_file)
 from advisor.eval.judge import JUDGEMENTS_FILE        # noqa: E402
 
 def ask(question: str) -> bool | None:
@@ -79,9 +79,16 @@ def main() -> int:
     ap.add_argument("--known", action="store_true",
                     help="score the known-interesting cases instead")
     ap.add_argument("--report", action="store_true")
+    ap.add_argument("--plan", action="store_true",
+                    help="print the sample and the command to judge just it, "
+                         "without judging or scoring anything")
     args = ap.parse_args()
 
     directory = Path(args.directory)
+
+    if args.plan:
+        return plan(directory, args.sample, args.seed)
+
     judgements = read_jsonl(directory / JUDGEMENTS_FILE,
                             keep=lambda r: r.get("faithful") is not None)
     if not judgements:
@@ -96,15 +103,22 @@ def main() -> int:
     traces = traces_by_id(directory)
     done = read_jsonl(scores_file(directory))
 
-    judged = sorted(judgements)
+    # Drawn from the run, so the sample does not depend on what was judged.
     if args.known:
-        chosen = [q for q in judged if q in KNOWN_CASES]
+        chosen = [q for q in sorted(traces) if q in KNOWN_CASES]
         kind = "known"
     else:
-        pool = [q for q in judged if q not in KNOWN_CASES]
-        random.Random(args.seed).shuffle(pool)
-        chosen = sorted(pool[:args.sample])
+        chosen = draw_sample(traces, args.sample, args.seed)
         kind = "random"
+
+    unjudged = [q for q in chosen if q not in judgements]
+    if unjudged:
+        print(f"{len(unjudged)} of the {kind} sample have no verdict yet. "
+              f"Judge them first:\n\n  python scripts/judge_run.py "
+              f"{directory} \\\n    "
+              + " \\\n    ".join(f"--id {q}" for q in unjudged),
+              file=sys.stderr)
+        return 1
 
     todo = [q for q in chosen if q not in done]
     if not todo:
@@ -144,6 +158,35 @@ def main() -> int:
             print(f"       because    : {item.get('why', '')[:100]}")
 
     print(f"\nwritten to {path}")
+    return 0
+
+
+def plan(directory: Path, size: int, seed: int) -> int:
+    """What to judge, and nothing more.
+
+    Judging the whole run costs a model call per answer and twenty-five are
+    compared, so the rest are never read.
+    """
+    from advisor.eval.metrics import traces_by_id
+
+    traces = traces_by_id(directory)
+    sample = draw_sample(traces, size, seed)
+    known = [q for q in sorted(traces) if q in KNOWN_CASES]
+
+    print(f"{len(traces)} answers in {directory.name}; "
+          f"{len(sample) + len(known)} to be scored\n")
+    print(f"random sample ({len(sample)}, seed {seed}):")
+    for query_id in sample:
+        print(f"  {query_id}")
+    print(f"\nknown cases ({len(known)}):")
+    for query_id in known:
+        print(f"  {query_id}")
+
+    everything = sample + known
+    print(f"\nJudge just these ({len(everything)} calls rather than "
+          f"{len(traces)}):\n")
+    print("  python scripts/judge_run.py " + str(directory) + " \\")
+    print(" \\\n".join(f"    --id {q}" for q in everything))
     return 0
 
 

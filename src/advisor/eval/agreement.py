@@ -143,6 +143,21 @@ KNOWN_CASES = (
 )
 
 
+def draw_sample(query_ids, size: int = 20, seed: int = 74) -> list[str]:
+    """The answers to hand-score, drawn from the run rather than from verdicts.
+
+    Drawing from the judged set forced judging the whole run first — sixty-two
+    model calls to compare twenty-five. Drawing from the run instead lets only
+    the sample be judged, and the sample is fixed by a seed so the same answers
+    can be drawn again after a re-judge.
+    """
+    import random                                          # noqa: PLC0415
+
+    pool = sorted(q for q in query_ids if q not in KNOWN_CASES)
+    random.Random(seed).shuffle(pool)
+    return sorted(pool[:size])
+
+
 def scores_file(directory) -> "Path":
     """Where a person's reading of a run is kept.
 
