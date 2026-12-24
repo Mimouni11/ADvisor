@@ -130,3 +130,90 @@ def test_nothing_scored_says_so_rather_than_reporting_zero():
     assert result.raw is None
     assert result.kappa is None
     assert result.kappa_note == "nothing scored"
+
+
+# --------------------------------------------------------------------------
+# Pairing a person's reading with the judge's
+# --------------------------------------------------------------------------
+
+def test_an_answer_judged_but_never_scored_is_left_out():
+    """The pairing is the measurement. Counting a half-pair as agreement would
+    move the headline figure with nothing behind it."""
+    from advisor.eval.agreement import pair_scores
+
+    paired = pair_scores(
+        scores={"a": {"id": "a", "human_faithful": True, "sample": "random"},
+                "b": {"id": "b", "human_faithful": False, "sample": "random"}},
+        judgements={"a": {"faithful": True, "complete": True}})
+
+    assert [p.id for p in paired] == ["a"]
+
+
+def test_the_two_samples_are_never_pooled():
+    """The known cases were chosen for being interesting, and a rate including
+    them would describe a set nobody ran."""
+    from advisor.eval.agreement import pair_scores
+
+    scores = {"r": {"id": "r", "human_faithful": True, "sample": "random"},
+              "k": {"id": "k", "human_faithful": False, "sample": "known"}}
+    judgements = {"r": {"faithful": True, "complete": True},
+                  "k": {"faithful": False, "complete": True}}
+
+    assert [p.id for p in pair_scores(scores, judgements, "random")] == ["r"]
+    assert [p.id for p in pair_scores(scores, judgements, "known")] == ["k"]
+    assert len(pair_scores(scores, judgements)) == 2
+
+
+def test_a_waved_through_invention_bars_a_safety_claim_but_not_all_reporting():
+    """The rule has two independent parts, and collapsing them was stricter
+    than the rule: a judge can be worth printing and still not be the thing
+    that proves this system does not invent."""
+    from advisor.eval.agreement import decide
+
+    scored = _symmetric(1)                  # one disagreement each way
+    decision = decide(scored)
+
+    assert decision.tier == REPORTED        # kappa 0.8 earns the tier
+    assert not decision.supports_safety_claim
+    assert "waved through" in decision.safety_reason
+
+
+def test_a_judge_wrong_only_in_the_safe_direction_keeps_both():
+    """Objecting to supported claims costs false alarms, not safety."""
+    from advisor.eval.agreement import decide
+
+    scored = [Scored(id=f"q{i}", human_faithful=True, judge_faithful=True)
+              for i in range(18)]
+    scored += [Scored(id="fussy1", human_faithful=True, judge_faithful=False),
+               Scored(id="fussy2", human_faithful=False, judge_faithful=False)]
+
+    decision = decide(scored)
+
+    assert decision.supports_safety_claim
+    assert decision.safety_reason == ""
+
+
+def test_the_outcome_is_recorded_when_it_is_favourable_too():
+    from advisor.eval.agreement import decide
+
+    scored = [Scored(id=f"q{i}", human_faithful=(i < 10),
+                     judge_faithful=(i < 10)) for i in range(20)]
+    scored[19] = Scored(id="fussy", human_faithful=True, judge_faithful=False)
+
+    decision = decide(scored)
+
+    assert decision.tier == REPORTED
+    assert decision.supports_safety_claim
+    assert "raw" in decision.reason
+
+
+def test_no_tier_is_possible_without_disagreement():
+    """Twenty answers both called faithful cannot tell a good judge from one
+    that says "faithful" to everything."""
+    from advisor.eval.agreement import decide
+
+    decision = decide([Scored(id=f"q{i}", human_faithful=True,
+                              judge_faithful=True) for i in range(20)])
+
+    assert decision.tier == UNDECIDED
+    assert "no disagreement" in decision.reason

@@ -127,3 +127,134 @@ def _kappa(pairs: list[tuple[bool, bool]]) -> tuple[float | None, str]:
         return None, ("every answer was called the same way by both, so there "
                       "is no disagreement for chance to explain")
     return round((observed - expected) / (1 - expected), 3), ""
+
+
+SCORES_ROOT = "eval/handscores"
+
+# Scored as well as the random sample and never pooled with it: these answers
+# were already known to be interesting, and a rate including them would
+# describe a set nobody ran.
+KNOWN_CASES = (
+    "seq-group-catch-all",                     # permission read as obligation
+    "one-policy-conflict",                     # answered with no tool call
+    "par-directive-and-deferral-authority",    # never looked the aircraft up
+    "na-gap-bulletin-required",                # declined without searching
+    "seq-group-near-miss",                     # passed by hand, failed in a run
+)
+
+
+def scores_file(directory) -> "Path":
+    """Where a person's reading of a run is kept.
+
+    Outside eval/results, which is not tracked: hand-scoring costs an hour of
+    attention and must survive the run that prompted it, so that a re-judge is
+    compared against the same reference rather than a fresh opinion.
+    """
+    from pathlib import Path                               # noqa: PLC0415
+
+    return Path(SCORES_ROOT) / f"{Path(directory).name}.jsonl"
+
+
+def read_jsonl(path, keep=None) -> dict[str, dict]:
+    """Rows of a jsonl file by id, later rows winning."""
+    from pathlib import Path                               # noqa: PLC0415
+    import json                                            # noqa: PLC0415
+
+    path = Path(path)
+    found: dict[str, dict] = {}
+    if not path.exists():
+        return found
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if row.get("id") and (keep is None or keep(row)):
+            found[row["id"]] = row
+    return found
+
+
+def pair_scores(scores: dict[str, dict], judgements: dict[str, dict],
+                kind: str = "") -> list[Scored]:
+    """A person's reading beside the judge's, for answers that have both.
+
+    An answer scored by hand but never judged, or judged but never scored, is
+    left out rather than counted as agreement: the pairing is the measurement,
+    and a mismatched pair would move the headline figure silently.
+    """
+    paired = []
+    for query_id, row in sorted(scores.items()):
+        if kind and row.get("sample") != kind:
+            continue
+        verdict = judgements.get(query_id)
+        if not verdict:
+            continue
+        paired.append(Scored(
+            id=query_id,
+            human_faithful=row.get("human_faithful"),
+            human_complete=row.get("human_complete"),
+            judge_faithful=verdict.get("faithful"),
+            judge_complete=verdict.get("complete"),
+            note=row.get("note", "")))
+    return paired
+
+
+@dataclass
+class Decision:
+    """What may be reported, and what may not, kept apart.
+
+    The rule fixed before scoring had two independent parts, and collapsing
+    them into one verdict was stricter than the rule itself: a judge whose
+    mistakes all run the safe way can still be worth reporting, and a judge
+    with excellent agreement can still be barred from one particular use. The
+    tier answers "may this be printed"; the bar answers "may this be leaned
+    on".
+    """
+
+    tier: str = UNDECIDED
+    supports_safety_claim: bool = True
+    reason: str = ""
+    safety_reason: str = ""
+
+    def __str__(self) -> str:
+        lines = [f"Reporting: {self.tier} — {self.reason}"]
+        if not self.supports_safety_claim:
+            lines.append(f"Not a safety claim: {self.safety_reason}")
+        return "\n".join(lines)
+
+
+def decide(random_sample: list[Scored]) -> Decision:
+    """Apply the rule fixed before any scoring, and record it either way.
+
+    Two findings, not one. The reporting tier comes from chance-corrected
+    agreement. The safety bar is separate and absolute: if the judge accepted
+    even one claim a person would not, it cannot be the thing that says this
+    system does not invent, because that is the failure it would have waved
+    through. A judge may therefore be reportable and still barred, which is the
+    most likely outcome and is not a contradiction.
+    """
+    faithfulness = agree(random_sample, "faithful")
+    decision = Decision()
+
+    if faithfulness.kappa is None:
+        decision.tier = UNDECIDED
+        decision.reason = f"no tier is possible: {faithfulness.kappa_note}"
+    else:
+        decision.tier = faithfulness.usable
+        decision.reason = (
+            f"chance-corrected agreement on faithfulness is "
+            f"{faithfulness.kappa} over {faithfulness.n} answers "
+            f"(raw {faithfulness.raw})")
+
+    if faithfulness.judge_too_lenient:
+        decision.supports_safety_claim = False
+        decision.safety_reason = (
+            f"the judge accepted a claim a person would not on "
+            f"{len(faithfulness.judge_too_lenient)} of {faithfulness.n} "
+            f"answers ({', '.join(faithfulness.judge_too_lenient)}). An "
+            f"invention waved through is the failure this system exists to "
+            f"prevent, so the judge cannot be the evidence that it does not "
+            f"happen — however well it agrees elsewhere.")
+    return decision
