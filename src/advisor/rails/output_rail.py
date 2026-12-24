@@ -83,11 +83,20 @@ COMPLIANCE_CLAIMS = COMPLIANCE_VERDICTS   # kept: the verdicts are the core
 # serial using get_aircraft" — count as cited, with no tool call behind it:
 # the same hole as a citation-shaped string, reopened by the fix for the
 # opposite problem. The registry counts when it is named as the source, which
-# in practice means alongside the aircraft it was read for.
+# means the answer says which aircraft was looked up.
+#
+# Not adjacent, though. Requiring the tail beside the tool name made the check
+# depend on where the model put its brackets: "31 204 flight cycles
+# (get_aircraft, TS-IMA)" counted and "TS-IMA has 31 204 flight cycles
+# (get_aircraft)" did not, though both name the aircraft and both rest on the
+# same call. What separates a source from a boast is whether an aircraft is
+# named at all — "retrieve the serial using get_aircraft" names none.
 CITATION = re.compile(
     r"(AD\s*\d{4}-\d{4}|MPM-AD\s*§|PRO-AD-\d+"
-    r"|fleet registry"
-    r"|get_aircraft[,:\s]+[A-Z]{1,2}-[A-Z]{3,4}\b)", re.I)
+    r"|fleet registry)", re.I)
+
+TOOL_NAMED = re.compile(r"\bget_aircraft\b", re.I)
+TAIL_ANYWHERE = re.compile(r"\b[A-Z]{1,2}-[A-Z]{3,4}\b")
 
 # The same forms, captured so one reference can be compared with another. The
 # directive pattern keeps the revision suffix, because citing R1 when R2 was
@@ -178,7 +187,12 @@ def claims_compliance(text: str, about_an_aircraft: bool | None = None) -> bool:
 
 
 def has_citation(text: str) -> bool:
-    return bool(CITATION.search(text or ""))
+    text = text or ""
+    if CITATION.search(text):
+        return True
+    # The registry named as a source: the tool, and the aircraft it was read
+    # for, wherever in the answer each of them sits.
+    return bool(TOOL_NAMED.search(text) and TAIL_ANYWHERE.search(text))
 
 
 def references(text: str) -> set[str]:

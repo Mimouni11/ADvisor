@@ -422,3 +422,23 @@ def test_the_registry_named_as_a_source_still_counts():
         citations=["TS-IMD (fleet registry, as of 2026-12-01)"]))
 
     assert verdict.ok
+
+
+def test_the_registry_is_cited_wherever_the_brackets_fall():
+    """Requiring the tail beside the tool name made the check depend on where
+    the model put its brackets. "31 204 flight cycles (get_aircraft, TS-IMA)"
+    counted and "TS-IMA has 31 204 flight cycles (get_aircraft)" did not, though
+    both name the aircraft and both rest on the same call. The second was
+    stamped uncited in a real run.
+    """
+    assert has_citation("TS-IMA has 31,204 flight cycles as of 2026-12-01 "
+                        "(get_aircraft).")
+    assert has_citation("31,204 flight cycles (get_aircraft, TS-IMA).")
+
+
+def test_naming_the_tool_without_an_aircraft_is_still_not_a_citation():
+    """What separates a source from a boast is whether an aircraft is named:
+    "retrieve the serial using get_aircraft" names none, and counting it let an
+    answer describing what it *would* do pass as sourced."""
+    assert not has_citation("I can retrieve the serial using get_aircraft.")
+    assert not has_citation("I could look it up with get_aircraft for you.")
