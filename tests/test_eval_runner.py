@@ -266,3 +266,24 @@ def test_a_summary_reports_traces_that_contradict_themselves(tmp_path):
     _, summary = read_run(tmp_path, annotations=[annotation])
 
     assert summary["inconsistent"] == ["q1"]
+
+
+def test_a_resumed_query_is_read_from_the_answer_that_stands(tmp_path):
+    """A resume writes a second trace, and the later one is the answer the run
+    recorded. Reading the earlier one reported a superseded answer: in one
+    61-query run, 23 ids had been answered twice.
+    """
+    from advisor.agent.trace import Trace, write_trace
+    from advisor.eval.metrics import read_run
+
+    annotation = Annotation(id="q1", question="one", type="one-tool", why="r")
+    traces = tmp_path / "traces"
+    write_trace(Trace(started_at="2026-12-23T10:00:00+00:00", question="one",
+                      answer="the superseded answer", seconds=1.0), traces)
+    write_trace(Trace(started_at="2026-12-23T11:00:00+00:00", question="one",
+                      answer="the answer that stands", seconds=2.0), traces)
+
+    queries, summary = read_run(tmp_path, annotations=[annotation])
+
+    assert len(queries) == 1
+    assert queries[0].seconds == 2.0

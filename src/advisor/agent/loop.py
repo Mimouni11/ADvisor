@@ -63,6 +63,7 @@ class ToolCallRecord:
     error: str = ""
     seconds: float = 0.0
     citations: list[str] = field(default_factory=list)
+    evidence: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -152,6 +153,55 @@ def _citations_of(payload: dict) -> list[str]:
         return [f"{data['tail_number']} (fleet registry"
                 + (f", as of {as_of})" if as_of else ")")]
     return []
+
+
+# A passage is kept whole: a faithfulness judgment compares an answer against
+# what the model was given, and a truncated passage would convict it of
+# inventing a clause that was cut off here. The cap is a guard against a
+# pathological chunk, not a budget.
+MAX_EVIDENCE_CHARS = 6000
+
+
+def _evidence_of(payload: dict) -> list[dict]:
+    """The text a tool put in front of the model.
+
+    The trace recorded which sources a call cited and never what they said, so
+    a finished run could not be read for whether its answer followed from its
+    evidence. Re-retrieving the passages later would reproduce what the index
+    holds now rather than what the model saw, which is a different question.
+    """
+    data = payload.get("data")
+    found: list[dict] = []
+
+    if isinstance(data, list):
+        for row in data:
+            if not isinstance(row, dict):
+                continue
+            text = str(row.get("text") or "")
+            if not text.strip():
+                continue
+            found.append({
+                "citation": row.get("citation") or "",
+                "text": text[:MAX_EVIDENCE_CHARS],
+                "chunk_id": row.get("chunk_id") or "",
+            })
+        return found
+
+    if isinstance(data, dict):
+        # A registry row or a calculation is evidence as much as a passage is:
+        # "41 280 flight hours" and "due by 2028-01-28" are claims that rest on
+        # something, and a judge cannot check them against nothing.
+        rendered = json.dumps(data, ensure_ascii=False, default=str,
+                              sort_keys=True)
+        message = str(payload.get("message") or "")
+        return [{
+            "citation": (_citations_of(payload) or [payload.get("tool", "")])[0],
+            "text": (f"{message}\n\n{rendered}" if message
+                     else rendered)[:MAX_EVIDENCE_CHARS],
+            "chunk_id": "",
+        }]
+
+    return found
 
 
 class Agent:
@@ -323,7 +373,8 @@ class Agent:
             ok=bool(payload.get("ok", True)),
             error=payload.get("error", ""),
             seconds=seconds,
-            citations=_citations_of(payload)))
+            citations=_citations_of(payload),
+            evidence=_evidence_of(payload)))
 
     # -- running ----------------------------------------------------------
 

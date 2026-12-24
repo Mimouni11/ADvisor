@@ -402,3 +402,55 @@ def test_the_primary_s_failed_time_is_not_charged_twice():
         f"model time {model_seconds} exceeds wall time {answer.seconds}")
     assert any(c.failed for c in answer.model_calls), \
         "the refusal is still recorded on its own"
+
+
+def test_the_trace_carries_the_passages_the_answer_rested_on():
+    """A run recorded which sources it cited and never what they said, so a
+    finished run could not be read for whether its answer followed from its
+    evidence. Re-retrieving the passages later reproduces what the index holds
+    now, which is a different question.
+    """
+    from advisor.agent.loop import _evidence_of
+
+    payload = {"tool": "search_directives", "ok": True, "data": [
+        {"citation": "AD 2025-0173, Required Actions",
+         "text": "For Group 4 aeroplanes it is allowed to modify...",
+         "chunk_id": "AD-2025-0173::4"},
+    ]}
+
+    evidence = _evidence_of(payload)
+
+    assert evidence[0]["citation"] == "AD 2025-0173, Required Actions"
+    assert "allowed to modify" in evidence[0]["text"]
+    assert evidence[0]["chunk_id"] == "AD-2025-0173::4"
+
+
+def test_a_registry_row_is_evidence_like_a_passage():
+    """"41 280 flight hours" is a claim that rests on something, and a judge
+    cannot check it against nothing."""
+    from advisor.agent.loop import _evidence_of
+
+    evidence = _evidence_of({"tool": "get_aircraft", "ok": True,
+                             "data": {"tail_number": "TS-IMH",
+                                      "flight_hours": 41280.0}})
+
+    assert "41280" in evidence[0]["text"]
+    assert "TS-IMH" in evidence[0]["citation"]
+
+
+def test_a_chunk_retrieved_twice_is_one_piece_of_evidence():
+    """Counting it twice would make a judge's "the answer used two sources"
+    wrong."""
+    trace = Trace(started_at="2026-12-23T10:00:00+00:00", question="q",
+                  answer="a", tool_calls=[
+                      {"name": "search_directives", "evidence": [
+                          {"citation": "AD X, Applicability", "text": "one",
+                           "chunk_id": "x::1"}]},
+                      {"name": "search_directives", "evidence": [
+                          {"citation": "AD X, Applicability", "text": "one",
+                           "chunk_id": "x::1"},
+                          {"citation": "AD X, Reason", "text": "two",
+                           "chunk_id": "x::2"}]},
+                  ])
+
+    assert [e["chunk_id"] for e in trace.evidence] == ["x::1", "x::2"]
