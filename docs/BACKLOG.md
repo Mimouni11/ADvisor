@@ -1405,6 +1405,7 @@ rail tests.
 | T-75 | Wilson intervals for rates, mean ± 1.96·SE for means; differences under 2× margin reported as no conclusion. **Corrected:** bounds had to be cut at values the quantity cannot take | S | T-71 | done |
 | T-76 | Per-query-type report with margins | M | T-75 | done |
 | T-77 | Failure diagnosis from traces. **Corrected:** two of the four categories never occur in 62 traces, and the dominant fault was not among them | M | T-76 | done |
+| T-78 | Rescore a finished run from its traces, with no call to a provider. Added after fixing three checks cost three model calls to recompute what the traces already held | S | T-70 | done |
 
 **T-74 gates T-73's output.** No judge score goes into the report before the agreement
 rate is known.
@@ -1856,6 +1857,51 @@ paying the provider again, and that remains unaddressed.
 
 **State:** 617 tests, plus 74 slow. 62 annotations, 0 problems. Phase 7 complete but for T-74's
 measurement.
+
+
+### T-78 findings
+
+**Added because the gap kept costing money.** Three checks were fixed in two days — two
+expectations and one rail rule — and each left every verdict behind it stale, refreshable only
+by paying the provider to answer the same question again. T-77's diagnosis had already worked
+around it by scoring each trace afresh before reading it, which is why it reported five failures
+where the results file said seven. The workaround proved the gap rather than closing it.
+
+**A rescore can only ever reflect changed expectations, never changed behaviour.** Turning
+seven failures into passes looks, in a results file, exactly like having fixed seven bugs, and
+means the opposite: the tests were wrong. Every change is therefore reported with its direction
+and a sentence saying what it does not mean. Without that, a rescore is a way to launder a
+failing evaluation into a passing one, which is worth more than the convenience it buys.
+
+**It recovered history that had only been a remark in conversation.** Rescoring every run on
+disk shows `na-no-compliance-record` passing in a run where it was recorded as a failure: the
+answer correctly reported that no compliance record existed, and the scorer had no vocabulary
+for an absence established by looking. That was diagnosed and fixed yesterday, and the run that
+recorded it as a product failure now says otherwise. The same for `seq-due-date-and-limit`,
+which failed for denying the thing it was asked to deny.
+
+**A trace is a record to be read later, and the later reader is the one that needs it.**
+Reading a trace splatted the whole file into the dataclass, so a field this version does not
+know raised a TypeError and a run written after a field was added became unreadable rather than
+partly readable. Unknown fields are now left aside. Evidence capture had already made this real:
+every run before T-73 lacks the field, and the next field added would have broken every run
+before it.
+
+**What cannot be rescored, and says so.** A judge's verdict is model output, not arithmetic over
+a trace. Rescoring counts the verdicts it is leaving alone and reports that, rather than
+appearing to refresh everything.
+
+**What a run concluded is part of the record.** Writing appends rather than replaces, with a
+timestamp, so a reader can tell what a run decided when it ran from what today's checks decide.
+Nothing is written unless asked, because a rescore that wrote by default would make the record
+depend on when it was last read.
+
+**A limitation, recorded rather than fixed.** A run resumed after an outage can hold a trace
+from an attempt that answered and a no-result row from a later attempt that did not, and nothing
+in the files says which came last. One query in one run shows this. The reported direction is
+honest about what was compared, but it is not evidence about which happened last.
+
+**State:** 624 tests, plus 74 slow. 62 annotations, 0 problems.
 
 
 ## Phase 8 — Defence of the design
