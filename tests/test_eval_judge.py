@@ -223,3 +223,17 @@ def test_an_unreadable_reply_is_not_asked_for_again():
 
     assert not verdict.reached
     assert model.calls == 1
+
+
+def test_a_judge_that_ignores_temperature_is_known_to_do_so():
+    """T-74 measures how far the judge agrees with a person. A judge that does
+    not agree with itself makes that figure unreadable, and several Gemini
+    models use fixed sampling — including both of this project's fallbacks, which
+    are what anyone would reach for to escape self-grading.
+    """
+    from advisor.eval.judge import ignores_temperature
+
+    assert not ignores_temperature("gemini-3.1-flash-lite")
+    assert ignores_temperature("gemini-3.8-flash")
+    assert ignores_temperature("gemini-3.5-flash-lite")
+    assert not ignores_temperature("")

@@ -27,7 +27,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from advisor.config.models import build_chat_model      # noqa: E402
 from advisor.config.settings import load_settings       # noqa: E402
 from advisor.eval.judge import (JUDGEMENTS_FILE, already_judged,  # noqa: E402
-                                judge_run, summarise_verdicts)
+                                ignores_temperature, judge_run,
+                                summarise_verdicts)
 from advisor.eval.runner import DEFAULT_ROOT            # noqa: E402
 
 
@@ -65,6 +66,11 @@ def main() -> int:
     # No fallback: a second model quietly answering would make "which model
     # judged" a lie, and that field is the only thing keeping these figures
     # readable. Temperature 0 so a rerun of the same answer agrees with itself.
+    if ignores_temperature(name):
+        print(f"!! {name} uses fixed sampling and will ignore temperature 0, "
+              f"so it\n   may judge the same answer differently twice. T-74's "
+              f"agreement rate cannot\n   be read without knowing that.")
+
     judge = build_chat_model(dataclasses.replace(
         settings, model=name, fallback_model="", temperature=0.0))
 

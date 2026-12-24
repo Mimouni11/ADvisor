@@ -79,6 +79,27 @@ If the answer is faithful, "unsupported" is empty. If it is complete, \
 "missing" is empty."""
 
 
+def ignores_temperature(model_name: str) -> bool:
+    """Whether a model will disregard a temperature of 0.
+
+    Several Gemini models use fixed sampling, so asking for 0 changes nothing
+    and the same answer can be judged differently twice. That matters here more
+    than in answering: T-74 measures how far the judge agrees with a person, and
+    a judge that does not agree with itself makes that figure unreadable. The
+    provider's own list is used rather than a copy, and a version that no
+    longer publishes one is treated as unknown rather than guessed at.
+    """
+    try:
+        from langchain_google_genai.chat_models import (  # noqa: PLC0415
+            _uses_fixed_sampling_and_disallows_prefill as fixed)
+    except ImportError:
+        return False
+    try:
+        return bool(fixed(model_name or ""))
+    except Exception:                               # noqa: BLE001
+        return False
+
+
 def _is_transient(error: str) -> bool:
     """Whether a failure is the provider's weather rather than the request."""
     from advisor.eval.score import PROVIDER_FAILURE      # noqa: PLC0415
