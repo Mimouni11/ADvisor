@@ -98,6 +98,25 @@ class Trace:
     notes: list[str] = field(default_factory=list)
 
     @property
+    def evidence(self) -> list[dict]:
+        """Every passage the run was given, once each, in the order seen.
+
+        A chunk retrieved by two calls is one piece of evidence, and counting
+        it twice would make a judge's "the answer used two sources" wrong.
+        """
+        seen: set[str] = set()
+        passages: list[dict] = []
+        for call in self.tool_calls:
+            for item in call.get("evidence") or []:
+                key = item.get("chunk_id") or \
+                    f"{item.get('citation')}|{item.get('text', '')[:120]}"
+                if key in seen:
+                    continue
+                seen.add(key)
+                passages.append(item)
+        return passages
+
+    @property
     def failed_tools(self) -> list[dict]:
         return [c for c in self.tool_calls if not c.get("ok", True)]
 
@@ -180,6 +199,7 @@ def from_answer(answer, question: str, provider: str = "",
             "error": call.error,
             "seconds": round(call.seconds, 3),
             "citations": list(call.citations),
+            "evidence": [dict(e) for e in getattr(call, "evidence", []) or []],
         }
         for call in answer.tool_calls
     ]

@@ -36,6 +36,7 @@ the system.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from advisor.eval.score import NO_RESULT
 from advisor.rails.output_rail import references
@@ -256,6 +257,36 @@ def summarise(queries: list[QueryMetrics]) -> dict:
     }
 
 
+def traces_by_id(directory, annotations=None) -> dict[str, Any]:
+    """Each query's trace in a run, by annotation id.
+
+    Shared by metrics and judging so that "which trace is this query's" is
+    answered in one place: a resumed run holds two traces for a query it
+    answered twice, and only one of them is the answer that stands.
+    """
+    import json                                          # noqa: PLC0415
+    from pathlib import Path                             # noqa: PLC0415
+
+    from advisor.agent.trace import read_trace           # noqa: PLC0415
+    from advisor.eval.annotation import load_all         # noqa: PLC0415
+
+    annotations = list(annotations if annotations is not None else load_all())
+    by_question = {" ".join((a.question or "").split()).lower(): a
+                   for a in annotations}
+
+    found: dict[str, Any] = {}
+    for path in sorted((Path(directory) / "traces").glob("*.json")):
+        try:
+            trace = read_trace(path)
+        except (OSError, json.JSONDecodeError):
+            continue
+        annotation = by_question.get(
+            " ".join((trace.question or "").split()).lower())
+        if annotation is not None:
+            found[annotation.id] = trace       # later writes win
+    return found
+
+
 def read_run(directory, annotations=None) -> tuple[list[QueryMetrics], dict]:
     """Every trace in a run directory, read against the set and the results.
 
@@ -315,20 +346,28 @@ def read_run(directory, annotations=None) -> tuple[list[QueryMetrics], dict]:
                 cold_ids.add(annotation.id)
             break
 
-    queries: list[QueryMetrics] = []
-    seen: set[str] = set()
+    # A resumed run writes a second trace for a query it answered again, and
+    # the later one is the answer that stands: the recorded outcome came from
+    # it. Keeping the earlier trace instead reported a superseded answer, and
+    # in one 61-query run 23 ids had been answered twice — so the figures for
+    # those were read from traces the run itself had replaced. Ascending order
+    # is kept above because the cold loads belong to the first trace written,
+    # not the last.
+    latest: dict[str, Any] = {}
     for trace in traces:
         annotation = by_question.get(normalise(trace.question))
-        if annotation is None or annotation.id in seen:
-            continue                 # a re-run leaves the earlier trace behind
-        seen.add(annotation.id)
+        if annotation is not None:
+            latest[annotation.id] = trace
+
+    queries: list[QueryMetrics] = []
+    for query_id, trace in latest.items():
         queries.append(read_query(
-            annotation, trace, outcomes.get(annotation.id, ""),
-            cold=annotation.id in cold_ids))
+            by_question[normalise(trace.question)], trace,
+            outcomes.get(query_id, ""), cold=query_id in cold_ids))
 
     # Queries the provider ate have a recorded outcome and no trace at all.
     for query_id, outcome in outcomes.items():
-        if outcome == NO_RESULT and query_id not in seen:
+        if outcome == NO_RESULT and query_id not in latest:
             annotation = next((a for a in annotations if a.id == query_id),
                               None)
             if annotation:

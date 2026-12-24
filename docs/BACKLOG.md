@@ -1400,7 +1400,7 @@ rail tests.
 | T-70 | Eval runner over the annotated set, writing to `eval/results/`. Includes the deterministic checks, which T-72 and T-73 leave in no row: tools, call counts, required and excluded strings, any-of groups, refusals, rail violations | M | T-44, T-50 | done |
 | T-71 | Automatic metrics from the trace: source relevance, cost, latency. **Corrected:** reading the traces found three bugs in what they recorded, so the first work was making the measurements true | M | T-70 | done |
 | T-72 | Rule check for numeric answers within tolerance. **Corrected:** the set had no tolerant numbers to check, and never asked the calculator for a date | S | T-70 | done |
-| T-73 | Judge for text answers, invention rate, faithfulness vs completeness (scored separately) | M | T-70 | todo |
+| T-73 | Judge for text answers, invention rate, faithfulness vs completeness (scored separately). **Corrected:** the trace held no evidence to judge against, so capturing it came first | M | T-70 | done |
 | T-74 | Judge validation: hand-score ~20 answers, report the agreement rate, keep or drop the judge | M | T-73 | todo |
 | T-75 | Wilson intervals for rates, mean ± 1.96·SE for means; differences under 2× margin reported as no conclusion | S | T-71 | todo |
 | T-76 | Per-query-type report with margins | M | T-75 | todo |
@@ -1648,6 +1648,82 @@ separate "works" from "works often", and this query has exactly one. That is T-7
 arriving for the second time.
 
 **State:** 557 tests, plus 74 slow. 62 annotations, 0 problems.
+
+
+### T-73 findings
+
+**The trace recorded which sources were cited and never what they said.** Faithfulness means
+comparing an answer against the passages it was given, and those were thrown away at the point
+of recording — `answered_without_evidence` was a field in a record containing no evidence.
+Re-retrieving them at judging time would have been cheap and wrong: retrieval is deterministic,
+so it reproduces what the index holds now, not what the model saw. A faithfulness verdict over
+re-retrieved passages grades an answer against evidence it may never have had. So the passages
+now go into the trace, which changes what the agent writes and not only how it is read.
+
+The cost of that choice is that **no run made before this can be judged**. The Group 4 trace
+has every citation and no passage, and judging it meant running the query again.
+
+**The judge caught the case it exists for, and was recorded as broken three times.** Asked
+whether a Group 4 aircraft must amend its flight manual, the run derived Group 4 correctly from
+the right clause, cited every passage, and read "it is allowed to modify ... provided that" as
+a requirement. Every deterministic check passed it. The judge named the sentence —
+`"Yes, TS-IMC must amend its AFM"` — and quoted the words that inverted it: *the evidence
+states that for Group 4 it is 'allowed to modify' the aeroplane, not that it is required*. It
+did this while grading its own output, which should have biased it the other way.
+
+Three times that judgment was recorded as unreadable, and the fault was entirely mine. Gemini
+returns content as a list of parts — a text part, and an extras part carrying a thought
+signature — and the reader joined the parts' `repr`, turning valid JSON into Python dict syntax.
+**The only reason this was recoverable is that the raw reply is stored on every verdict.** Had
+the record kept the parsed result alone, the evidence that the judge worked would have been
+destroyed by the bug that hid it.
+
+**A retry that repeats a request cannot fix a fault in the reader.** Unreadable replies were
+retried three times and bought the same answer in the same shape three times. Transient failures
+are the provider's weather and worth another attempt; a reply that arrived and could not be read
+is a fault to fix. Only the first is retried now, and always on the same model — a second model
+answering quietly would make "which model judged" a lie, and that field is what keeps these
+figures readable at all.
+
+**Failing to judge is never a pass.** An unparseable reply, a hedge such as `"faithful":
+"maybe"`, and calling an answer unfaithful while naming no claim all produce no verdict and
+enter no rate. A judge that failed open would have reported faithfulness 1.0 and invention 0.0
+for a run whose only answer inverts a clause, with nothing in the output hinting that no
+judgment had occurred. That is the failure that silently corrupts a result.
+
+**Two scores, and the first result shows why.** The Group 4 answer is `faithful=False,
+complete=True`: it addressed everything asked and was wrong about the one thing that mattered.
+Blended, that reads as partial credit. Kept apart, it says the answer is thorough and unsafe,
+which is both true and the more alarming reading.
+
+**The judge's determinism is a property of the model, not of the setting.** Temperature 0 is
+ignored by any model using fixed sampling, which includes both of this project's fallbacks —
+`gemini-3.5-flash-lite` and `gemini-3.8-flash` — and those are exactly what anyone would reach
+for to escape self-grading. `gemini-3.1-flash-lite` honours it. A judge that does not agree with
+itself makes T-74's agreement rate unreadable, so the model is checked against the provider's
+own list and the run says so before spending anything.
+
+**Found on the way, and not small.** Metrics read the *earliest* trace for a query answered
+twice, while the comment beside it said the opposite. A resumed run's figures therefore came
+from answers the run itself had replaced — in one 61-query run, 23 ids had been answered twice,
+and reading the answers that stand changed that run's count of self-contradicting traces from 10
+to 12. Trace selection now lives in one place, shared by metrics and judging.
+
+**A live test skips on the failure the eval set calls a bug.** `test_agent_end_to_end.py` skips
+with "the model answered without searching directives" and "the model did not look the aircraft
+up". That is the behaviour `one-policy-conflict`, `par-directive-and-deferral-authority` and
+`na-gap-bulletin-required` fail for. The suite treats the most common reasoning failure in this
+system as no result; the eval set treats it as a failure. Not changed here, and recorded because
+one of the two is wrong.
+
+**What this does not establish.** One query, judged by the model that wrote the answer. It
+convicted itself, which is the hard direction and genuinely encouraging, but it says the
+plumbing works — not that the judge is strict where it should be, or quiet where it should be.
+T-74 decides that, and the gate already recorded above still holds: no judge score enters a
+report before the agreement rate is known.
+
+**State:** 575 tests, plus 74 slow — the slow suite run in full for this task, since it changed
+the agent loop: 70 passed, 4 skipped, 16m30s. 62 annotations, 0 problems.
 
 
 ## Phase 8 — Defence of the design
