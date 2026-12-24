@@ -76,6 +76,10 @@ def main() -> int:
     ap.add_argument("--all", action="store_true",
                     help="read every run, each on its own")
     ap.add_argument("--json", action="store_true", help="the figures, raw")
+    ap.add_argument("--by-type", action="store_true",
+                    help="the per-type report, every figure with its margin")
+    ap.add_argument("--diagnose", action="store_true",
+                    help="why each failure failed, read from the traces")
     args = ap.parse_args()
 
     if args.directory:
@@ -89,8 +93,24 @@ def main() -> int:
 
     output = {}
     for directory in chosen:
-        _, summary = read_run(directory)
+        queries, summary = read_run(directory)
         output[directory.name] = summary
+
+        if args.by_type:
+            from advisor.eval.report import by_type, lines
+            print(f"\n=== {directory.name}: by query type ===")
+            for line in lines(by_type(queries)):
+                print(line)
+            continue
+
+        if args.diagnose:
+            from advisor.eval.diagnose import diagnose_run
+            found = diagnose_run(directory)
+            print(f"\n=== {directory.name}: {len(found)} failures ===")
+            for item in found:
+                print(f"\n{item}")
+            continue
+
         if not args.json:
             show(directory, summary)
 
