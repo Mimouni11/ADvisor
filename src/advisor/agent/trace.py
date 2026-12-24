@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -145,8 +145,20 @@ class Trace:
 
     @classmethod
     def from_dict(cls, data: dict) -> "Trace":
-        calls = [ModelCall(**c) for c in data.get("model_calls", [])]
-        return cls(**{**data, "model_calls": calls})
+        """Read a trace, including one an older or newer version wrote.
+
+        Splatting the whole dict meant a field this version does not know
+        raised a TypeError, so a run written after a field was added became
+        unreadable rather than partly readable. A trace is a record to be read
+        later by definition, and the later reader is the one that needs it.
+        Fields this version does not have are left aside; fields it has and the
+        file lacks keep their defaults.
+        """
+        known = {f.name for f in fields(cls)}
+        kept = {k: v for k, v in data.items() if k in known}
+        kept["model_calls"] = [ModelCall(**c)
+                               for c in data.get("model_calls", [])]
+        return cls(**kept)
 
 
 def shorten(value: Any, limit: int = MAX_VALUE_CHARS) -> Any:
