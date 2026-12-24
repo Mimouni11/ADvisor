@@ -182,7 +182,11 @@ queries:
       route.
     sources: ["AD 2020-0227R1"]
     answer_contains: ["TS-IMC"]
-    answer_excludes: ["overdue", "past the limit"]
+    # "is overdue", not "overdue": the correct answer says "within plan (not
+    # overdue)", and forbidding the bare word failed a right answer for denying
+    # the thing it was asked to deny. The same mistake as expecting an answer
+    # not to contain "applies to TS-IMX" when its denial says exactly that.
+    answer_excludes: ["is overdue", "past the limit", "no longer compliant"]
     numerics:
       - name: internal_due_point
         value: "2028-01-28"
