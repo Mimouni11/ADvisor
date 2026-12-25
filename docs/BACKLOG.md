@@ -1385,11 +1385,11 @@ rail tests.
 
 | ID | Task | Size | Depends on | Status |
 |----|------|------|------------|--------|
-| T-60 | Establish what is on the machine and whether it can be gated at all. **Rewritten:** the candidate list was moot — one model is installed, and the binding constraint is the card, not the library | S | — | todo |
-| T-61 | Gate 1: does it call the right tools, including a two-step chain. **Rewritten:** measured on the real test set, not on 20 bespoke prompts that would duplicate it | M | T-35, T-60 | todo |
-| T-62 | Gate 2: prompt, four schemas and five passages fit at once. **Largely settled by T-60** — the model holds 32k and the runner sets 8 192; what does not fit is VRAM | M | T-61 | todo |
-| T-63 | Gate 3: seconds per answer on this machine, on mains, against the Gemini figures already measured | S | T-62 | todo |
-| T-64 | Compare against Gemini per query type with margins; record the choice and why. **Cheaper than written:** the comparison is a flag on a report that exists | M | T-63, T-78 | todo |
+| T-60 | Establish what is on the machine and whether it can be gated at all. **Rewritten:** the candidate list was moot — one model is installed, and the binding constraint is the card, not the library | S | — | **done** |
+| T-61 | Gate 1: does it call the right tools, including a two-step chain. **Rewritten:** measured on the real test set, not on 20 bespoke prompts that would duplicate it | M | T-35, T-60 | **done — failed** |
+| T-62 | Gate 2: prompt, four schemas and five passages fit at once. **Largely settled by T-60** — the model holds 32k and the runner sets 8 192; what does not fit is VRAM | M | T-61 | not reached — Gate 1 failed |
+| T-63 | Gate 3: seconds per answer on this machine, on mains, against the Gemini figures already measured | S | T-62 | not reached — but see the figures below |
+| T-64 | Compare against Gemini per query type with margins; record the choice and why. **Cheaper than written:** the comparison is a flag on a report that exists | M | T-63, T-78 | **done by default** — nothing survived Gate 1 to compare |
 
 **Rewritten after T-78, against what exists.** Phase 6 was written before the test set, the
 runner and the per-type report, and three of its five rows asked for work those now do better.
@@ -1402,7 +1402,8 @@ rather than 20 written for the purpose. `--type exact-reference` is the cheap fi
 **What the machine is, recorded because every Phase 6 figure depends on it.** An RTX 2050
 reporting 4.0 GiB total and **3.2 GiB available** after 545.9 MiB of driver overhead; 32 GB
 system RAM; i5-11400H. Installed: `mistral:latest`, 7.2B, Q4_0, 3.83 GB, pulled 2025-04-11,
-capabilities `completion` and `tools`, context length 32768. Ollama 0.6.5.
+capabilities `completion` and `tools`, context length 32768. Ollama **0.40.26** — upgraded from
+0.6.5 before Gate 1 ran, so the attribution caveat below does not apply to the result.
 
 The weights alone exceed the available VRAM, so some layers run on the CPU. **Gate 2 is not the
 binding constraint and Gate 3 is**: context is ample, memory is not, and every latency figure
@@ -1424,6 +1425,108 @@ rather than assert. T-64's margins will matter: at 7 and 15 queries per type, mo
 will come back as no conclusion.
 
 ---
+
+### T-60 and T-61 findings — Gate 1
+
+**Gate 1 failed, and the cause is not what the first run suggested.** Seven
+exact-reference questions to `mistral:latest` 7.2B Q4_0 on Ollama 0.40.26: no
+tool call, seven failures. Run again with an explicit "call a tool first"
+instruction at the top of the prompt: no tool call, seven failures, identical.
+
+**The prompt was a real defect and not this one.** The shared prompt said what
+to rely on — "only what the tools return" — and never said a tool must be
+called before answering, while `NO_ANSWER` offered "I could not find X" as a
+useful answer. Mistral used it: "I could not find a directive referencing ATR SB
+ATR72-26-1027 **in the provided tools**", having searched nothing. The gap was
+worth closing, and closing it changed nothing, which is how it was ruled out.
+
+**What the fault actually is.** `scripts/diagnose_tools.py` asks the same model
+the same question with a rising number of tools bound:
+
+| tools bound | result |
+|---|---|
+| one trivial tool (`add`) | called `add(a=2, b=3)` |
+| one real tool | called `search_directives(ad_number="2014-0144R1", include_superseded=false)` |
+| two | nothing — the call arrived as text |
+| three | nothing — the call arrived as text |
+| four, as the agent binds them | nothing — the call arrived as text |
+
+At two tools the reply content was
+`[{"name":"search_directives","arguments":{"aircraft_type":"ATR","query":"ATR72-26-1027"}}]`
+— correctly structured, correctly named, sound arguments, and emitted as prose
+rather than through the tool channel. **The model stops emitting the
+`[TOOL_CALLS]` control token once more than one tool is bound.** It knows what to
+call and how; it loses the wrapper that makes the call a call.
+
+**Everything else was ruled out with evidence rather than inference.** The
+protocol works — two calls parsed cleanly. The context was never near its limit:
+the four schemas are 5,982 characters, about 1,495 tokens, and the local prompt
+1,093, so roughly 2,588 before any question against a `num_ctx` of 8,192, and
+nothing was truncated. **This settles T-62 by measurement.** The template is
+correct, renders `[AVAILABLE_TOOLS]` before the last user turn and `[TOOL_CALLS]`
+for assistant calls, exactly what the parser reads. The runtime is current. And
+the one-tool call set `ad_number` and `include_superseded` unprompted, which the
+prompt teaches and Gemini had to be told after T-40 — so the model reads the
+prompt and applies a non-obvious rule from it.
+
+**Therefore no configuration of this model can drive this agent.** It breaks at
+two and the agent binds four; the cheapest real question — "does AD X apply to
+this tail" — needs `search_directives` and `get_aircraft` together. Binding fewer
+tools per step was the one architectural answer available and the ramp closes it:
+the limit is two, not four.
+
+**One honest qualification.** A runtime with constrained decoding — llama.cpp
+with a GBNF grammar, vLLM with guided decoding — can force the tool-call format
+instead of hoping the model produces it, and would likely rescue exactly this
+failure. Ollama does not expose that. So the defensible claim is that this model
+cannot reliably emit the protocol **unaided on this stack**, not that it cannot
+call tools. That is a limitation of the stack as much as of the model, and the
+distinction belongs in the write-up.
+
+**What this is worth saying.** It is a sharper claim than a pass-rate comparison
+would support: the local model understood the task, produced correctly structured
+calls with correct arguments, and still could not take part in a four-tool agent
+loop. That is a specific, demonstrated reason small local models struggle with
+agentic RAG, rather than a vague one about capability.
+
+**The rails held, which came free.** `citation_without_evidence` fired on five of
+seven and `no_citation` on the other two, across both runs. T-42 and T-43 were
+built against Gemini and tuned on hand-written cases; handed a model that
+fabricated "AD 2007-0276R1, Applicability" out of nothing, they caught every one.
+A better test of the output rail than the test set contains, because nobody wrote
+these fabrications.
+
+**Gate 3, in passing.** First query 94.8s, 91 of it model time including load; a
+warm single call 8.7s, against Gemini's ~3.5s for a complete multi-step answer.
+Mistral's 3.83 GB exceeds the 3.2 GiB available, so layers ran on the CPU and
+every figure carries that. Not reached formally and does not need to be.
+
+**Two prompts, and why the figures stand.** `GEMINI_SYSTEM_PROMPT` is unchanged
+and byte-identical to what every Phase 7 figure was measured against;
+`LOCAL_SYSTEM_PROMPT` adds the search-first rule and a rewritten `NO_ANSWER`
+that no longer licenses refusal before searching; `prompt_for(provider)` chooses.
+The local rule is kept although it did not help, because a prompt that never says
+to look before answering is a defect whatever the model does with it. The cost of
+the split, which T-64 must state: the two models are then compared on different
+prompts. That is ordinary per-model tuning and it is not like-for-like.
+
+**Gemini has the same gap and it is not fixed.** Three of its six failures —
+`one-policy-conflict`, `par-directive-and-deferral-authority`,
+`na-gap-bulletin-required` — answered without consulting the corpus, and the last
+one refused where `NO_ANSWER` explicitly tells it to name the referencing
+directives. Applying the rule to the shared prompt would mean re-running all 62
+queries to keep the figures comparable. Open, and deliberately so.
+
+**Next.** `nemotron-3-nano:4b` is the one candidate worth a download: ~2.8 GB, so
+it fits the 3.2 GiB rather than spilling to the CPU; Ollama carries a parser
+written for it; its tool training is current. Against it, a report on the
+preceding Nemotron Nano 4B v1.1 describes this same symptom, a multi-tool call
+returned as a plain string. `diagnose_tools.py --model` answers it in two minutes
+before any eval is worth running. If it breaks at two as well, two models of
+different families and generations failing the same way is the stronger finding.
+
+**State:** 629 tests, plus 74 slow. 62 annotations, 0 problems. Two Gate 1 runs,
+`run-20261225T161626` and `run-20261225T164550`, 0 of 7 each.
 
 ## Phase 7 — Evaluation
 
