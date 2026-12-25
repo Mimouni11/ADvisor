@@ -1385,11 +1385,43 @@ rail tests.
 
 | ID | Task | Size | Depends on | Status |
 |----|------|------|------------|--------|
-| T-60 | Check the candidate list against the current Ollama library; drop models without native tool support | S | — | todo |
-| T-61 | Gate 1: 20 fixed prompts with the four tool schemas, pass mark 18/20 incl. a two-step chain | M | T-35, T-60 | todo |
-| T-62 | Gate 2: English AD text with FR/EN questions; context window holds prompt + 4 schemas + ~5 passages | M | T-61 | todo |
-| T-63 | Gate 3: speed on this machine, seconds per answer on sequential queries | S | T-62 | todo |
-| T-64 | Compare survivors on a test-set slice, then public rankings; record the choice and why | M | T-63, T-52 | todo |
+| T-60 | Establish what is on the machine and whether it can be gated at all. **Rewritten:** the candidate list was moot — one model is installed, and the binding constraint is the card, not the library | S | — | todo |
+| T-61 | Gate 1: does it call the right tools, including a two-step chain. **Rewritten:** measured on the real test set, not on 20 bespoke prompts that would duplicate it | M | T-35, T-60 | todo |
+| T-62 | Gate 2: prompt, four schemas and five passages fit at once. **Largely settled by T-60** — the model holds 32k and the runner sets 8 192; what does not fit is VRAM | M | T-61 | todo |
+| T-63 | Gate 3: seconds per answer on this machine, on mains, against the Gemini figures already measured | S | T-62 | todo |
+| T-64 | Compare against Gemini per query type with margins; record the choice and why. **Cheaper than written:** the comparison is a flag on a report that exists | M | T-63, T-78 | todo |
+
+**Rewritten after T-78, against what exists.** Phase 6 was written before the test set, the
+runner and the per-type report, and three of its five rows asked for work those now do better.
+
+**Gate 1 does not need 20 fixed prompts.** "Does it call the right tools, including a two-step
+chain" is what `tools_expected` and `tools_in_order` already check, over 62 annotated queries
+rather than 20 written for the purpose. `--type exact-reference` is the cheap first pass;
+`--type sequential-composite` is where a small model is expected to break.
+
+**What the machine is, recorded because every Phase 6 figure depends on it.** An RTX 2050
+reporting 4.0 GiB total and **3.2 GiB available** after 545.9 MiB of driver overhead; 32 GB
+system RAM; i5-11400H. Installed: `mistral:latest`, 7.2B, Q4_0, 3.83 GB, pulled 2025-04-11,
+capabilities `completion` and `tools`, context length 32768. Ollama 0.6.5.
+
+The weights alone exceed the available VRAM, so some layers run on the CPU. **Gate 2 is not the
+binding constraint and Gate 3 is**: context is ample, memory is not, and every latency figure
+carries that offload. Gate 3 must be measured on mains — on battery the driver throttles and the
+figure describes the power plan rather than the model.
+
+**Gating a 20-month-old runtime.** Tool calling existed in Ollama from 0.3.0, so 0.6.5 can be
+gated, and a pass on an old runtime is the stronger result. A failure is harder to attribute,
+though the trace usually separates the two: tool-call JSON arriving as plain text, or empty
+arguments, is the runtime; a well-formed call to the wrong tool, or a correct first call with no
+second, is the model. Only the second is what Gate 1 asks about.
+
+**The likely finding, and it is a finding.** Gemini already fails at the reasoning this system
+turns on — it read "it is allowed to ... provided that" as a requirement, and three queries
+answer without consulting the corpus at all. A 7B at Q4 with layers on the CPU will not do
+better, and is additionally tested on four schemas and chained calls. "No local model clears the
+gates" is a legitimate, reportable conclusion, which the gates exist to establish rigorously
+rather than assert. T-64's margins will matter: at 7 and 15 queries per type, most differences
+will come back as no conclusion.
 
 ---
 
