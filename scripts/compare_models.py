@@ -32,7 +32,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 warnings.filterwarnings("ignore", message=".*sampling defaults.*")
 
-from advisor.agent import SYSTEM_PROMPT, build_agent  # noqa: E402
+from advisor.agent import build_agent, prompt_for  # noqa: E402
 from advisor.config import load_settings  # noqa: E402
 
 DEFAULT_MODELS = [
@@ -145,7 +145,7 @@ def run_model(name: str, cases, timeout: float, max_steps: int) -> list[Outcome]
     try:
         settings = load_settings(model=name, request_timeout=timeout,
                                  max_steps=max_steps)
-        agent = build_agent(settings, system_prompt=SYSTEM_PROMPT)
+        agent = build_agent(settings, system_prompt=prompt_for(settings.provider))
     except Exception as error:                          # noqa: BLE001
         return [Outcome(case=c.name, error=f"{type(error).__name__}")
                 for c in cases]

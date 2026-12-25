@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import warnings  # noqa: E402
 
-from advisor.agent import SYSTEM_PROMPT, build_agent  # noqa: E402
+from advisor.agent import build_agent, prompt_for  # noqa: E402
 from advisor.agent.trace import from_answer, write_trace  # noqa: E402
 
 # The provider warns once per call that this model ignores temperature. True,
@@ -136,7 +136,7 @@ def main() -> int:
             marker = {"model": "...", "tool": " ->", "tool_done": " <-"}.get(kind, "  ")
             print(f"{marker} {detail}", flush=True)
 
-        agent = build_agent(settings, system_prompt=SYSTEM_PROMPT,
+        agent = build_agent(settings, system_prompt=prompt_for(settings.provider),
                             checkpointer=checkpointer, on_event=progress)
         fallback = (f"  fallback={settings.fallback_model}"
                     if settings.fallback_model else "")

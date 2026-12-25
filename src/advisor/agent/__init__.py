@@ -17,7 +17,10 @@ from advisor.agent.trace import (
     write_trace,
 )
 from advisor.agent.prompt import (
+    GEMINI_SYSTEM_PROMPT,
+    LOCAL_SYSTEM_PROMPT,
     SYSTEM_PROMPT,
+    prompt_for,
     build_system_prompt,
 )
 from advisor.agent.loop import (
@@ -43,7 +46,10 @@ __all__ = [
     "COMPUTE_COMPLIANCE_DESCRIPTION",
     "DEFAULT_TRACE_DIR",
     "SCHEMA_VERSION",
+    "GEMINI_SYSTEM_PROMPT",
+    "LOCAL_SYSTEM_PROMPT",
     "SYSTEM_PROMPT",
+    "prompt_for",
     "DEFAULT_MAX_STEPS",
     "Agent",
     "AgentAnswer",

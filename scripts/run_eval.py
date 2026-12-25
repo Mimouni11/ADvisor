@@ -25,7 +25,7 @@ import warnings  # noqa: E402
 
 warnings.filterwarnings("ignore", message=".*sampling defaults.*")
 
-from advisor.agent import SYSTEM_PROMPT, build_agent  # noqa: E402
+from advisor.agent import build_agent, prompt_for  # noqa: E402
 from advisor.config import ConfigError, load_settings  # noqa: E402
 from advisor.eval import (  # noqa: E402
     Corpus,
@@ -93,7 +93,7 @@ def main() -> int:
               + (", failures will be asked again" if args.retry_failures
                  else ""))
 
-    agent = build_agent(settings, system_prompt=SYSTEM_PROMPT)
+    agent = build_agent(settings, system_prompt=prompt_for(settings.provider))
 
     def report(kind: str, query_id: str) -> None:
         if kind == "asking":

@@ -109,9 +109,93 @@ Applicability" or "MPM-AD §3.3 (PRO-AD-010)".
 Give numbers exactly as the tools gave them.
 """
 
+# --------------------------------------------------------------------------
+# A second prompt, for a local model
+# --------------------------------------------------------------------------
+# Gate 1 ran `mistral:latest` over seven exact-reference questions and it made
+# **no tool call at all**, answering each from memory — once inventing "AD
+# 2007-0276R1, Applicability", and once reporting "I could not find a directive
+# referencing ATR SB ATR72-26-1027 in the provided tools" without searching.
+#
+# The prompt below invited the second of those. EVIDENCE says what may be
+# relied on, RULES forbids dates without the calculator and applicability
+# without the registry, and NO_ANSWER offers "I could not find X" as a useful
+# answer — but nothing anywhere says a tool must be called before answering.
+# Gemini infers it. Mistral did not, and read the licence to refuse as a
+# licence to refuse without looking.
+#
+# Kept as a separate prompt rather than a change to the shared one so that the
+# figures already measured against the Gemini prompt stand. The cost is that
+# the two models are then compared on different prompts, which is ordinary
+# practice when tuning per model but is not a like-for-like comparison, and
+# T-64 must say so.
+
+SEARCH_FIRST = """\
+## Before you answer anything
+
+Call a tool first. Every question here is about a directive, a policy clause or
+an aircraft, and you hold none of that: it lives in the tools.
+
+Do not answer from memory. You have read directives before and you do not
+remember these ones. A directive number you recall is not evidence, and an
+answer built from one is worse than no answer, because an engineer will act on
+it.
+
+"I could not find X" is only honest after a search that returned nothing. Saying
+it without searching reports an absence you did not establish. If you have not
+called a tool, you have not looked.
+
+Before writing any answer, check that a tool call stands behind it. If none
+does, call one now.
+"""
+
+NO_ANSWER_LOCAL = """\
+## When the answer is not there
+
+Say what you searched for and what the search returned. This is only available
+to you after searching.
+
+A question about what a Service Bulletin itself requires cannot be answered from
+this corpus: no Service Bulletins are held, only the directives that reference
+them. Search for those directives and say what they state about it. Do not
+refuse before searching: the referencing directives are in the corpus and are
+the answer.
+
+A search returning nothing means no passage was found. It does not mean no
+requirement exists, and must not be reported as though it did.
+"""
+
 SECTIONS = (ROLE, EVIDENCE, TOOLS, RULES, NO_ANSWER, ANSWER)
 
-SYSTEM_PROMPT = "\n".join(section.strip() for section in SECTIONS)
+# The prompt every figure in Phase 7 was measured against.
+GEMINI_SECTIONS = SECTIONS
+
+# The same, with the rule that was missing put first, where a model that reads
+# the top of a prompt most attentively will see it.
+LOCAL_SECTIONS = (ROLE, SEARCH_FIRST, EVIDENCE, TOOLS, RULES, NO_ANSWER_LOCAL,
+                  ANSWER)
+
+
+def _join(sections) -> str:
+    return "\n".join(section.strip() for section in sections)
+
+
+GEMINI_SYSTEM_PROMPT = _join(GEMINI_SECTIONS)
+LOCAL_SYSTEM_PROMPT = _join(LOCAL_SECTIONS)
+
+# Unchanged name, unchanged content: every existing caller and every measured
+# figure keeps the prompt it had.
+SYSTEM_PROMPT = GEMINI_SYSTEM_PROMPT
+
+
+def prompt_for(provider: str) -> str:
+    """The prompt for a provider.
+
+    Which prompt a run used is part of what the run measured, so this is chosen
+    once, by name, rather than left to each caller to remember.
+    """
+    return LOCAL_SYSTEM_PROMPT if (provider or "").lower() == "ollama" \
+        else GEMINI_SYSTEM_PROMPT
 
 
 def build_system_prompt(extra: str = "", sections=None) -> str:
