@@ -153,6 +153,9 @@ def _ollama(settings: Settings, model: str, **kwargs):
         temperature=settings.temperature,
         base_url=settings.ollama_base_url,
         num_ctx=settings.ollama_num_ctx,
+        # Without this the runtime's own cap applies, and a call truncated
+        # mid-emission arrives as text rather than as a call.
+        num_predict=settings.ollama_num_predict,
         timeout=settings.request_timeout,
         **kwargs,
     )

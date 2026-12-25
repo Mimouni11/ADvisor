@@ -37,6 +37,8 @@ from langchain_core.messages import (
     ToolMessage,
 )
 from langgraph.graph import END, StateGraph
+
+from advisor.agent import protocol
 from langgraph.graph.message import add_messages
 
 from advisor.agent.bindings import read_tool_output
@@ -75,6 +77,10 @@ class AgentAnswer:
     tool_calls: list[ToolCallRecord] = field(default_factory=list)
     stopped_at_cap: bool = False
     over_budget: bool = False
+    #: A tool call that arrived as text instead of as a call. See
+    #: advisor.agent.protocol: these are not wrong answers, they are calls the
+    #: runtime did not hear, and the eval counts them separately.
+    protocol_notes: list[str] = field(default_factory=list)
     model_calls: list = field(default_factory=list)
     failed: str = ""
     refused_by_rail: bool = False
@@ -135,6 +141,8 @@ class AgentState(TypedDict):
     steps: int
     stopped_at_cap: bool
     over_budget: bool
+    repairs: int
+    protocol_notes: list[str]
 
 
 def _citations_of(payload: dict) -> list[str]:
@@ -244,20 +252,83 @@ class Agent:
         graph.add_node("model", self._call_model)
         graph.add_node("tools", self._call_tools)
         graph.set_entry_point("model")
+        graph.add_node("repair", self._repair)
         graph.add_conditional_edges("model", self._next,
-                                    {"tools": "tools", END: END})
+                                    {"tools": "tools", "repair": "repair",
+                                     END: END})
+        graph.add_conditional_edges("repair", self._after_repair,
+                                    {"tools": "tools", "model": "model",
+                                     END: END})
         graph.add_edge("tools", "model")
         return graph.compile(checkpointer=checkpointer)
+
+    #: How many times a malformed call is answered with a correction before the
+    #: run gives up. Each one costs a model call, so this is small; the step cap
+    #: bounds it as well.
+    MAX_REPAIRS = 2
 
     def _next(self, state: AgentState) -> str:
         last = state["messages"][-1]
         if not getattr(last, "tool_calls", None):
+            # A message with no parsed call is usually the answer. Sometimes it
+            # is a call the runtime failed to parse, which is not an answer at
+            # all — see advisor.agent.protocol.
+            if protocol.looks_like_a_tool_call(_text_of(last)):
+                if state["steps"] >= self.max_steps:
+                    return END
+                return "repair"
             return END
         if state["steps"] >= self.max_steps:
             # The cap is reached *before* running more tools, so the model gets
             # a turn to answer from what it already has.
             return END
         return "tools"
+
+    def _repair(self, state: AgentState) -> dict:
+        """A tool call that arrived as text: run it, or ask for it again.
+
+        Rescuing is preferred because the model already chose the tool and its
+        arguments, and asking again spends a model call to get back what is
+        sitting in front of us. It is only possible when the call is whole.
+        """
+        last = state["messages"][-1]
+        text = _text_of(last)
+        notes = list(state.get("protocol_notes") or [])
+
+        rescued = protocol.salvage(text, set(self._by_name))
+        if rescued:
+            self.on_event("protocol",
+                          f"rescued {len(rescued)} call(s) written as text")
+            notes.append(f"{protocol.RESCUED}: "
+                         + ", ".join(c["name"] for c in rescued))
+            # Stand the message up as the call it was meant to be, so the tool
+            # node runs it exactly as if the runtime had parsed it.
+            repaired = AIMessage(content="", tool_calls=rescued)
+            return {"messages": [repaired], "protocol_notes": notes}
+
+        attempts = int(state.get("repairs") or 0) + 1
+        if attempts > self.MAX_REPAIRS:
+            self.on_event("protocol", "gave up after malformed calls")
+            notes.append(protocol.GAVE_UP)
+            return {"repairs": attempts, "protocol_notes": notes,
+                    "messages": [HumanMessage(content=protocol.RETRY)]}
+
+        self.on_event("protocol",
+                      f"malformed call ({protocol.why(text)}), asking again "
+                      f"({attempts}/{self.MAX_REPAIRS})")
+        notes.append(f"{protocol.why(text)} (attempt {attempts})")
+        return {"repairs": attempts, "protocol_notes": notes,
+                "messages": [HumanMessage(content=protocol.RETRY)]}
+
+    def _after_repair(self, state: AgentState) -> str:
+        """Where a repair goes: to the tools if it was rescued, else back to the
+        model with the correction, unless the attempts are spent."""
+        last = state["messages"][-1]
+        if getattr(last, "tool_calls", None):
+            return "tools"
+        if int(state.get("repairs") or 0) > self.MAX_REPAIRS:
+            return END
+        return "model"
 
     def _call_model(self, state: AgentState) -> dict:
         self.on_event("model", f"thinking (step {state['steps']})")
@@ -415,7 +486,8 @@ class Agent:
 
         state = self.graph.invoke(
             {"messages": [HumanMessage(content=question)], "steps": 0,
-             "stopped_at_cap": False, "over_budget": False},
+             "stopped_at_cap": False, "over_budget": False,
+             "repairs": 0, "protocol_notes": []},
             config={**config, "recursion_limit": self.max_steps * 2 + 10})
 
         messages = list(state["messages"])
@@ -437,6 +509,7 @@ class Agent:
             tool_calls=list(self._calls),
             model_calls=list(self._model_calls),
             stopped_at_cap=stopped,
+            protocol_notes=list(state.get("protocol_notes") or []),
             rail_intent=rail_intent,
             rail_seconds=rail_seconds,
             seconds=time.time() - started,

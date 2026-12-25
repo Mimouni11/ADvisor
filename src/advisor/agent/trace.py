@@ -85,6 +85,10 @@ class Trace:
     steps: int = 0
     stopped_at_cap: bool = False
     over_budget: bool = False
+    #: What went wrong between the model and the runtime, when a tool call
+    #: arrived as text rather than as a call. Empty on a healthy run. A run with
+    #: entries here did not answer badly; it was not heard.
+    protocol_notes: list[str] = field(default_factory=list)
     answered_without_evidence: bool = False
     failed: str = ""
     refused_by_rail: bool = False
@@ -231,6 +235,7 @@ def from_answer(answer, question: str, provider: str = "",
         tool_seconds=round(sum(c.seconds for c in answer.tool_calls), 3),
         steps=answer.steps,
         stopped_at_cap=answer.stopped_at_cap,
+        protocol_notes=list(getattr(answer, "protocol_notes", []) or []),
         over_budget=bool(getattr(answer, "over_budget", False)),
         answered_without_evidence=answer.answered_without_evidence,
         failed=getattr(answer, "failed", ""),
