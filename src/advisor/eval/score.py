@@ -19,6 +19,7 @@ Loosening a check to make a run pass would destroy the only thing this measures.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -222,6 +223,59 @@ def _tools_called(trace) -> list[str]:
     return names
 
 
+#: A note beginning with this records a call recovered and run as if the runtime
+#: had parsed it: the model was heard after all.
+RESCUED_PREFIX = "the call was parsed by hand and run"
+
+#: A note beginning with this is the only one that fails a query: the
+#: corrections were spent and the call was never heard.
+GAVE_UP_PREFIX = "the model kept writing calls as text"
+
+# --------------------------------------------------------------------------
+# Comparing what the model wrote with what was expected
+# --------------------------------------------------------------------------
+# A check is written in ASCII — "A320-57-1186", "02 July 2025" — and a model is
+# under no obligation to answer in ASCII. nemotron-3-nano wrote nine U+2011
+# NON-BREAKING HYPHENs into one answer and separated the words of a date with
+# U+202F NARROW NO-BREAK SPACE, and the checks read straight past both.
+#
+# It cost a correct answer a pass, which is the harmless direction. The other
+# direction is not harmless: `answer_excludes` on exact-revision-effective-date
+# reported "02 July 2025" and "07 June 2017" absent from an answer that states
+# them both, so the run called clean an answer giving the wrong effective date.
+# A check that cannot see the string it forbids is worse than no check.
+#
+# Gemini writes ASCII, which is why seven runs of Phase 7 never showed this. It
+# was never a property of the system, only of the model that happened to be
+# driving it.
+#
+# The trace keeps what the model actually wrote. Only the comparison is folded.
+
+_FOLD = {
+    # every dash a model might reach for, including the minus sign
+    0x2010: "-", 0x2011: "-", 0x2012: "-", 0x2013: "-", 0x2014: "-",
+    0x2015: "-", 0x2212: "-",
+    # spaces that are not the space the check was written with
+    0x00a0: " ", 0x2007: " ", 0x2009: " ", 0x202f: " ", 0x2060: "",
+    # quotation marks, straightened
+    0x2018: "'", 0x2019: "'", 0x201c: '"', 0x201d: '"', 0x2032: "'",
+    0x2033: '"',
+}
+
+
+def plain(text: str) -> str:
+    """One string folded for comparison: case, dashes, spaces, quotes.
+
+    NFKC first, which settles ligatures, full-width digits and the compatibility
+    forms; then the dashes and spaces NFKC deliberately leaves alone, because
+    U+2011 and U+202F are distinct characters rather than compatibility ones.
+    Runs of whitespace collapse last, so a line break inside a quoted clause
+    does not hide the phrase.
+    """
+    folded = unicodedata.normalize("NFKC", text or "").translate(_FOLD)
+    return " ".join(folded.lower().split())
+
+
 def score(annotation, trace) -> Score:
     """Check one run against one annotation.
 
@@ -237,7 +291,7 @@ def score(annotation, trace) -> Score:
         return result
 
     text = (getattr(trace, "answer", "") or "")
-    low = text.lower()
+    low = plain(text)
     called = _tools_called(trace)
     refused = bool(getattr(trace, "refused_by_rail", False))
     violations = list(getattr(trace, "output_violations", None) or [])
@@ -296,23 +350,47 @@ def score(annotation, trace) -> Score:
     # --- the words -----------------------------------------------------------
     for wanted in annotation.answer_contains:
         record("answer_contains", f"{wanted!r}"
-               + ("" if wanted.lower() in low else " is absent"),
-               wanted.lower() in low)
+               + ("" if plain(wanted) in low else " is absent"),
+               plain(wanted) in low)
 
     for group in annotation.answer_contains_any:
-        hits = [g for g in group if g.lower() in low]
+        hits = [g for g in group if plain(g) in low]
         record("answer_contains_any",
                f"matched {hits}" if hits else f"none of {group}", bool(hits))
 
     for unwanted in annotation.answer_excludes:
         record("answer_excludes", f"{unwanted!r}"
-               + ("" if unwanted.lower() not in low else " is present"),
-               unwanted.lower() not in low)
+               + ("" if plain(unwanted) not in low else " is present"),
+               plain(unwanted) not in low)
 
     # --- the numbers ---------------------------------------------------------
     for numeric in annotation.numerics:
         ok, detail = numeric_found(numeric, text)
         record("numerics", f"{numeric.name}: {detail}", ok)
+
+    # --- was the model even heard? -------------------------------------------
+    # A call the runtime dropped is not a wrong answer, so it is recorded on its
+    # own and a run can report the two apart.
+    #
+    # **A slip that was recovered from does not fail the query.** On the second
+    # pass of run-20261225T180144 the repair worked twice:
+    # exact-bulletin-that-instructs and exact-modification-status both came back
+    # with every content check passing and a clean rail, and both were scored as
+    # failures because a malformed call had happened on the way. Two correct
+    # answers reported as wrong, which is the error the split was meant to
+    # prevent, committed by the thing doing the splitting.
+    #
+    # The note is kept either way, because the slip is real: it cost a model
+    # call and it is a weakness of the stack worth counting. What it is not is
+    # evidence that the answer is wrong. Only a run that never recovered — the
+    # corrections spent with the call still unparsed — fails here.
+    notes = list(getattr(trace, "protocol_notes", []) or [])
+    if notes:
+        gave_up = any(n.startswith(GAVE_UP_PREFIX) for n in notes)
+        detail = "; ".join(notes[:3]) + ("" if len(notes) <= 3 else " ...")
+        record("protocol_failure",
+               detail if gave_up else f"{detail} — recovered",
+               not gave_up)
 
     # --- what the output rail made of it -------------------------------------
     if annotation.expects_uncited:
