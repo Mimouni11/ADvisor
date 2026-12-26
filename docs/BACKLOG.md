@@ -1385,11 +1385,11 @@ rail tests.
 
 | ID | Task | Size | Depends on | Status |
 |----|------|------|------------|--------|
-| T-60 | Establish what is on the machine and whether it can be gated at all. **Rewritten:** the candidate list was moot — one model is installed, and the binding constraint is the card, not the library | S | — | todo |
-| T-61 | Gate 1: does it call the right tools, including a two-step chain. **Rewritten:** measured on the real test set, not on 20 bespoke prompts that would duplicate it | M | T-35, T-60 | todo |
-| T-62 | Gate 2: prompt, four schemas and five passages fit at once. **Largely settled by T-60** — the model holds 32k and the runner sets 8 192; what does not fit is VRAM | M | T-61 | todo |
-| T-63 | Gate 3: seconds per answer on this machine, on mains, against the Gemini figures already measured | S | T-62 | todo |
-| T-64 | Compare against Gemini per query type with margins; record the choice and why. **Cheaper than written:** the comparison is a flag on a report that exists | M | T-63, T-78 | todo |
+| T-60 | Establish what is on the machine and whether it can be gated at all. **Rewritten:** the candidate list was moot — one model is installed, and the binding constraint is the card, not the library | S | — | **done** |
+| T-61 | Gate 1: does it call the right tools, including a two-step chain. **Rewritten:** measured on the real test set, not on 20 bespoke prompts that would duplicate it | M | T-35, T-60 | **done** — mistral fails at two bound tools, nemotron passes at four |
+| T-62 | Gate 2: prompt, four schemas and five passages fit at once | M | T-61 | **done** — 2,588 tokens against 8,192; never the constraint |
+| T-63 | Gate 3: seconds per answer on this machine, on mains, against the Gemini figures already measured | S | T-62 | **done** — 8 to 20 times Gemini |
+| T-64 | Compare against Gemini per query type with margins; record the choice and why. **Cheaper than written:** the comparison is a flag on a report that exists | M | T-63, T-78 | todo — needs sequential-composite on nemotron |
 
 **Rewritten after T-78, against what exists.** Phase 6 was written before the test set, the
 runner and the per-type report, and three of its five rows asked for work those now do better.
@@ -1402,7 +1402,8 @@ rather than 20 written for the purpose. `--type exact-reference` is the cheap fi
 **What the machine is, recorded because every Phase 6 figure depends on it.** An RTX 2050
 reporting 4.0 GiB total and **3.2 GiB available** after 545.9 MiB of driver overhead; 32 GB
 system RAM; i5-11400H. Installed: `mistral:latest`, 7.2B, Q4_0, 3.83 GB, pulled 2025-04-11,
-capabilities `completion` and `tools`, context length 32768. Ollama 0.6.5.
+capabilities `completion` and `tools`, context length 32768. Ollama **0.40.26** — upgraded from
+0.6.5 before Gate 1 ran, so the attribution caveat below does not apply to the result.
 
 The weights alone exceed the available VRAM, so some layers run on the CPU. **Gate 2 is not the
 binding constraint and Gate 3 is**: context is ample, memory is not, and every latency figure
@@ -1424,6 +1425,228 @@ rather than assert. T-64's margins will matter: at 7 and 15 queries per type, mo
 will come back as no conclusion.
 
 ---
+
+### T-60 and T-61 findings — Gate 1
+
+**Gate 1 failed, and the cause is not what the first run suggested.** Seven
+exact-reference questions to `mistral:latest` 7.2B Q4_0 on Ollama 0.40.26: no
+tool call, seven failures. Run again with an explicit "call a tool first"
+instruction at the top of the prompt: no tool call, seven failures, identical.
+
+**The prompt was a real defect and not this one.** The shared prompt said what
+to rely on — "only what the tools return" — and never said a tool must be
+called before answering, while `NO_ANSWER` offered "I could not find X" as a
+useful answer. Mistral used it: "I could not find a directive referencing ATR SB
+ATR72-26-1027 **in the provided tools**", having searched nothing. The gap was
+worth closing, and closing it changed nothing, which is how it was ruled out.
+
+**What the fault actually is.** `scripts/diagnose_tools.py` asks the same model
+the same question with a rising number of tools bound:
+
+| tools bound | result |
+|---|---|
+| one trivial tool (`add`) | called `add(a=2, b=3)` |
+| one real tool | called `search_directives(ad_number="2014-0144R1", include_superseded=false)` |
+| two | nothing — the call arrived as text |
+| three | nothing — the call arrived as text |
+| four, as the agent binds them | nothing — the call arrived as text |
+
+At two tools the reply content was
+`[{"name":"search_directives","arguments":{"aircraft_type":"ATR","query":"ATR72-26-1027"}}]`
+— correctly structured, correctly named, sound arguments, and emitted as prose
+rather than through the tool channel. **The model stops emitting the
+`[TOOL_CALLS]` control token once more than one tool is bound.** It knows what to
+call and how; it loses the wrapper that makes the call a call.
+
+**Everything else was ruled out with evidence rather than inference.** The
+protocol works — two calls parsed cleanly. The context was never near its limit:
+the four schemas are 5,982 characters, about 1,495 tokens, and the local prompt
+1,093, so roughly 2,588 before any question against a `num_ctx` of 8,192, and
+nothing was truncated. **This settles T-62 by measurement.** The template is
+correct, renders `[AVAILABLE_TOOLS]` before the last user turn and `[TOOL_CALLS]`
+for assistant calls, exactly what the parser reads. The runtime is current. And
+the one-tool call set `ad_number` and `include_superseded` unprompted, which the
+prompt teaches and Gemini had to be told after T-40 — so the model reads the
+prompt and applies a non-obvious rule from it.
+
+**Therefore no configuration of this model can drive this agent.** It breaks at
+two and the agent binds four; the cheapest real question — "does AD X apply to
+this tail" — needs `search_directives` and `get_aircraft` together. Binding fewer
+tools per step was the one architectural answer available and the ramp closes it:
+the limit is two, not four.
+
+**One honest qualification.** A runtime with constrained decoding — llama.cpp
+with a GBNF grammar, vLLM with guided decoding — can force the tool-call format
+instead of hoping the model produces it, and would likely rescue exactly this
+failure. Ollama does not expose that. So the defensible claim is that this model
+cannot reliably emit the protocol **unaided on this stack**, not that it cannot
+call tools. That is a limitation of the stack as much as of the model, and the
+distinction belongs in the write-up.
+
+**What this is worth saying.** It is a sharper claim than a pass-rate comparison
+would support: the local model understood the task, produced correctly structured
+calls with correct arguments, and still could not take part in a four-tool agent
+loop. That is a specific, demonstrated reason small local models struggle with
+agentic RAG, rather than a vague one about capability.
+
+**The rails held, which came free.** `citation_without_evidence` fired on five of
+seven and `no_citation` on the other two, across both runs. T-42 and T-43 were
+built against Gemini and tuned on hand-written cases; handed a model that
+fabricated "AD 2007-0276R1, Applicability" out of nothing, they caught every one.
+A better test of the output rail than the test set contains, because nobody wrote
+these fabrications.
+
+**Gate 3, in passing.** First query 94.8s, 91 of it model time including load; a
+warm single call 8.7s, against Gemini's ~3.5s for a complete multi-step answer.
+Mistral's 3.83 GB exceeds the 3.2 GiB available, so layers ran on the CPU and
+every figure carries that. Not reached formally and does not need to be.
+
+**Two prompts, and why the figures stand.** `GEMINI_SYSTEM_PROMPT` is unchanged
+and byte-identical to what every Phase 7 figure was measured against;
+`LOCAL_SYSTEM_PROMPT` adds the search-first rule and a rewritten `NO_ANSWER`
+that no longer licenses refusal before searching; `prompt_for(provider)` chooses.
+The local rule is kept although it did not help, because a prompt that never says
+to look before answering is a defect whatever the model does with it. The cost of
+the split, which T-64 must state: the two models are then compared on different
+prompts. That is ordinary per-model tuning and it is not like-for-like.
+
+**Gemini has the same gap and it is not fixed.** Three of its six failures —
+`one-policy-conflict`, `par-directive-and-deferral-authority`,
+`na-gap-bulletin-required` — answered without consulting the corpus, and the last
+one refused where `NO_ANSWER` explicitly tells it to name the referencing
+directives. Applying the rule to the shared prompt would mean re-running all 62
+queries to keep the figures comparable. Open, and deliberately so.
+
+### T-61 continued — nemotron-3-nano:4b clears Gate 1
+
+**A second model was pulled because the first failure was about the protocol
+rather than the work:** `nemotron-3-nano:4b`, ~2.8 GB so it fits the 3.2 GiB
+without spilling to the CPU, with a parser of its own in Ollama and current tool
+training. The same ramp:
+
+| tools bound | mistral:latest | nemotron-3-nano:4b |
+|---|---|---|
+| one trivial tool | called it | called it |
+| one real tool | called it | called it |
+| two | call arrived as text | called it |
+| three | call arrived as text | called it |
+| four, as the agent binds them | call arrived as text | called it |
+
+At four tools it called `search_directives` with free-text `query` and
+`target: "Service Bulletin"` rather than `ad_number`, which is right: the
+identifier in the question is a Service Bulletin and not an AD number. It chose
+the filter for the correct reason.
+
+**So Gate 1 is passed on the protocol and the question becomes the work.** Seven
+exact-reference queries: `tools_expected` passed on all seven, which no Mistral
+run managed once.
+
+**The score, and how it moved without the model changing.** The first pass read
+1 of 7. It is **4 of 7**, and all three of the recovered queries were recovered
+by fixing this project rather than the model, whose answers never changed:
+
+| query | first read | truth | what was wrong |
+|---|---|---|---|
+| `exact-revision-cut-off` | fail | **pass** | the answer was written with U+2011 and the check wanted ASCII |
+| `exact-bulletin-that-instructs` | fail | **pass** | a dropped tool call was scored as a wrong answer |
+| `exact-modification-status` | fail | **pass** | the same |
+
+Three defects in the measurement layer, all of them silent through seven runs of
+Phase 7 because Gemini writes ASCII and parses its calls cleanly. **A harness is
+only tested by a second model.** That is the argument for this phase existing,
+and it holds whether or not a local model is ever used.
+
+**The defects, because each one failed in its own way.**
+
+*Characters.* An answer carried nine U+2011 NON-BREAKING HYPHENs and six U+202F
+NARROW NO-BREAK SPACEs. `answer_contains "A320-57-1186"` read straight past
+`A320\u201157\u20111186`, costing a correct answer a pass. Worse, and the reason
+this is a defect rather than an annoyance: `answer_excludes` on
+`exact-revision-effective-date` reported "02 July 2025" and "07 June 2017"
+**absent from an answer that states them both**. The query gives the wrong
+effective date and the run called those checks clean. A check that cannot see
+the string it forbids is worse than no check, because it is trusted. Folded now
+in one place, `score.plain`, for every text comparison.
+
+*The rail.* `【AD 2014\u20110186, Applicability】` was stamped `no_citation`. The
+reference was real, retrieved and correctly attributed, and the rail told the
+reader the opposite of the truth because of the hyphen inside it. `has_citation`
+and `references` now fold dashes first.
+
+*Dropped calls counted as wrong answers.* Two queries ended with
+`<tool_call>\n<function=search_directives>` as their whole answer — the model
+asked for a tool, the runtime did not parse it, and the loop took it for the
+final answer. Nothing retrieved, nothing answered, both scored as the model
+answering badly. They are not that: a wrong answer is the model's fault and a
+dropped call is the stack's, and the write-up needs them in different columns.
+
+**What the loop does now.** `advisor.agent.protocol` recognises the three shapes
+that turn up — the XML form nemotron emits, Mistral's `[TOOL_CALLS]`, and bare
+`{"name": ..., "arguments": ...}` — and the loop routes them to a repair node
+rather than to the end. A complete call is parsed and run as though the runtime
+had read it. A **truncated** one is never completed: the arguments are the
+model's choice, and inventing them would put a search nobody asked for behind an
+answer that looks sourced, which is the failure this system exists to prevent.
+Otherwise the model is corrected, at most twice, inside the step cap.
+
+**A recovered slip does not fail the query, and getting that wrong cost two
+passes.** The check first failed any query whose notes were not all rescues, and
+`exact-bulletin-that-instructs` and `exact-modification-status` came back from a
+retry with every content check passing and a clean rail — two correct answers
+reported as wrong, by the very thing written to stop that happening. The note is
+kept either way, because the slip is real and belongs in the protocol column.
+Only a run that never recovered fails.
+
+**`num_predict` was never set.** Ollama's own cap applied, and both truncations
+stopped at exactly `<function=search_directives>` with the arguments unwritten —
+the shape of a generation that ran out rather than a model that gave up. Now
+2,048, overridable with `OLLAMA_NUM_PREDICT`. Temperature was already 0.
+
+**T-62 is settled by measurement, not assumption.** Four schemas are 5,982
+characters, about 1,495 tokens; the local prompt 1,093; roughly 2,588 before any
+question against a `num_ctx` of 8,192. Nothing was ever truncated. Context was
+never the constraint and the row can be closed.
+
+**T-63, and it is not close.** A single-call answer costs about 28s of model
+time; `ex-superseded-directive` took 43.5s over two calls; a chat turn ran 69.2s.
+Gemini answers a complete multi-step query in ~3.5s and a sequential composite in
+17s. Nemotron fits the card, so this is the cost of a 4B on an RTX 2050 rather
+than of CPU offload, and it is between 8 and 20 times Gemini.
+
+**Three failures survive, each a different thing.**
+`exact-citing-directive` finds `ATR72-26-1027` and never `2014-0144R1` — it
+locates the bulletin, not the directive citing it, which is a retrieval
+failure. `exact-revision-effective-date` gives the original issue date for the
+revision's and names both wrong dates — comprehension, now caught honestly.
+`exact-bulletin-that-exempts` fails on everything including the citation, and hit
+the step cap on an earlier pass.
+
+**Against which: it reads a conditional clause correctly.** Asked which limit
+governs under AD 2020-0227R1 when the flight hours fall due first, it quoted
+"within 5 000 flight hours or 24 months, whichever occurs later after 02
+November 2020" and answered the 24 months. That is the construction Gemini got
+wrong on `seq-group-catch-all`, reading "it is allowed to modify ... provided
+that" as a requirement. One clause each is not a comparison, and Gemini still
+holds 7/7 on this type against 4/7 — but the easy story, that the small model
+fails because it cannot read, does not survive contact with the traces.
+
+**What is not established.** Gate 1's real bar is a two-call chain in order, and
+`sequential-composite` has not been run on this model. `exact-reference` is
+mostly single-tool work. T-64 cannot be written until it has.
+
+**And chat mode is broken, which has nothing to do with either model.** Six
+multi-turn scenarios, four dead by the second or third turn: the input rail
+classifies the turn in front of it, so "And by when?" and "So is that still
+active?" are refused as out of scope while "What's the weather in Tunis?" is
+refused correctly; and the output rail scopes evidence to the turn, so a
+follow-up answered from the previous turn's retrieval is stamped UNSOURCED
+CITATION although it is correct, accurately quoted and properly attributed.
+Both predate chat mode being used and both affect every provider. Carried to
+T-42b/T-43b.
+
+**State:** 651 tests, plus 74 slow. 62 annotations, 0 problems. Gate 1 runs:
+`run-20261225T161626` and `run-20261225T164550` (mistral, 0 of 7 each),
+`run-20261225T180144` (nemotron, 4 of 7).
 
 ## Phase 7 — Evaluation
 

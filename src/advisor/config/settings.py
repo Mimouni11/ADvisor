@@ -54,6 +54,13 @@ DEFAULT_FALLBACK = {
 # prompt and five retrieved chunks at once. Set explicitly per request.
 DEFAULT_OLLAMA_NUM_CTX = 8_192
 
+#: Ollama's default cap on generated tokens is small, and a reasoning model
+#: spends its first tokens thinking. nemotron-3-nano ended two answers in
+#: run-20261225T180144 at exactly "<function=search_directives>", with the
+#: arguments never written — the shape of a generation that stopped rather than
+#: a model that gave up. Raised so a call has room to finish.
+DEFAULT_OLLAMA_NUM_PREDICT = 2_048
+
 
 class ConfigError(RuntimeError):
     """A setting that must be fixed before anything can run."""
@@ -69,6 +76,7 @@ class Settings:
     max_steps: int = 6
     results_per_search: int = 5
     ollama_num_ctx: int = DEFAULT_OLLAMA_NUM_CTX
+    ollama_num_predict: int = DEFAULT_OLLAMA_NUM_PREDICT
     ollama_base_url: str = "http://127.0.0.1:11434"
     context_window: int = 0
     request_timeout: float = 90.0
@@ -134,6 +142,10 @@ def load_settings(env_file: str | None = ".env", **overrides) -> Settings:
             "ollama_num_ctx",
             _env("OLLAMA_NUM_CTX", str(DEFAULT_OLLAMA_NUM_CTX))
             or DEFAULT_OLLAMA_NUM_CTX)),
+        ollama_num_predict=int(overrides.get(
+            "ollama_num_predict",
+            _env("OLLAMA_NUM_PREDICT", str(DEFAULT_OLLAMA_NUM_PREDICT))
+            or DEFAULT_OLLAMA_NUM_PREDICT)),
         input_rail=_flag(overrides.get("input_rail"),
                          _env("ADVISOR_INPUT_RAIL", "1")),
         output_rail=_flag(overrides.get("output_rail"),

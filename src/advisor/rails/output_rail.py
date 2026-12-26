@@ -186,8 +186,31 @@ def claims_compliance(text: str, about_an_aircraft: bool | None = None) -> bool:
     return bool(about_an_aircraft and COMPLIANCE_MARGINS.search(text))
 
 
+def ascii_dashes(text: str) -> str:
+    """The text with every dash and odd space written the ASCII way.
+
+    An AD number is "AD 2014-0186" with a hyphen-minus, and nemotron-3-nano
+    wrote "AD 2014\u20110186" with a non-breaking hyphen inside lenticular
+    brackets. The reference was real, retrieved and correctly attributed, and
+    the rail stamped the answer UNCITED because of the character. A rail that
+    misreads a citation as its absence tells an engineer the opposite of the
+    truth, so this is folded before every pattern here is applied.
+
+    Only the characters are folded. Nothing about case, wording or structure is
+    touched, and `references` still compares the forms the tools issue.
+    """
+    return (text or "").translate(_DASHES)
+
+
+_DASHES = {
+    0x2010: "-", 0x2011: "-", 0x2012: "-", 0x2013: "-", 0x2014: "-",
+    0x2015: "-", 0x2212: "-",
+    0x00a0: " ", 0x2007: " ", 0x2009: " ", 0x202f: " ", 0x2060: "",
+}
+
+
 def has_citation(text: str) -> bool:
-    text = text or ""
+    text = ascii_dashes(text)
     if CITATION.search(text):
         return True
     # The registry named as a source: the tool, and the aircraft it was read
@@ -200,8 +223,10 @@ def references(text: str) -> set[str]:
 
     Normalised so a reference in an answer can be compared with one in a
     retrieved passage's label: "AD 2011-0229, Applicability" and "AD 2011-0229"
-    are the same source.
+    are the same source. Dashes are folded first, so a reference written with a
+    non-breaking hyphen matches the passage it came from.
     """
+    text = ascii_dashes(text)
     found: set[str] = set()
     for kind, pattern in zip(("ad", "mpm", "pro", "tail"), REFERENCES):
         for match in pattern.findall(text or ""):

@@ -208,3 +208,74 @@ def test_the_prompt_is_small_against_the_context_budget():
 @pytest.mark.parametrize("section", SECTIONS)
 def test_no_section_is_empty(section):
     assert section.strip()
+
+
+# --------------------------------------------------------------------------
+# Two prompts: one measured against, one for a model that needed telling
+# --------------------------------------------------------------------------
+
+def test_the_gemini_prompt_is_the_one_every_figure_was_measured_against():
+    """Phase 7's figures were all produced under this prompt. Changing it would
+    make them describe a system that no longer exists."""
+    from advisor.agent.prompt import GEMINI_SYSTEM_PROMPT, SYSTEM_PROMPT
+
+    assert SYSTEM_PROMPT == GEMINI_SYSTEM_PROMPT
+
+
+def test_the_local_prompt_requires_looking_before_answering():
+    """Gate 1: mistral made no tool call on seven questions, once reporting "I
+    could not find a directive ... in the provided tools" without searching. The
+    shared prompt said what to rely on and never said to call a tool first.
+    """
+    from advisor.agent.prompt import LOCAL_SYSTEM_PROMPT
+
+    assert "Call a tool first" in LOCAL_SYSTEM_PROMPT
+    assert "Do not answer from memory" in LOCAL_SYSTEM_PROMPT
+    assert "only honest after a search" in LOCAL_SYSTEM_PROMPT
+
+
+def _flat(text: str) -> str:
+    """The prompt with its line wrapping removed.
+
+    A prompt is wrapped for reading, so "the directive prevails" appears as
+    "the directive\nprevails" and an assertion on the phrase fails on the
+    newline rather than on the content. The model sees the words, not the
+    column width.
+    """
+    return " ".join(text.split())
+
+
+def test_the_local_prompt_does_not_offer_refusal_before_searching():
+    """The shared prompt offers "I could not find X" as a useful answer, which a
+    model read as permission to refuse without looking."""
+    from advisor.agent.prompt import (GEMINI_SYSTEM_PROMPT,
+                                      LOCAL_SYSTEM_PROMPT)
+
+    assert '"I could not find X" is a useful answer' in _flat(
+        GEMINI_SYSTEM_PROMPT)
+    assert "Do not refuse before searching" in _flat(LOCAL_SYSTEM_PROMPT)
+
+
+def test_the_provider_decides_which_prompt_is_used():
+    """Which prompt a run used is part of what the run measured, so it is chosen
+    by name rather than left to each caller."""
+    from advisor.agent.prompt import (GEMINI_SYSTEM_PROMPT,
+                                      LOCAL_SYSTEM_PROMPT, prompt_for)
+
+    assert prompt_for("ollama") == LOCAL_SYSTEM_PROMPT
+    assert prompt_for("gemini") == GEMINI_SYSTEM_PROMPT
+    assert prompt_for("") == GEMINI_SYSTEM_PROMPT
+
+
+def test_both_prompts_keep_the_rules_that_bind_the_tools():
+    """Splitting the prompt must not drop a rule. Dates come from the
+    calculator and applicability from the registry, in either."""
+    from advisor.agent.prompt import (GEMINI_SYSTEM_PROMPT,
+                                      LOCAL_SYSTEM_PROMPT)
+
+    for prompt in (GEMINI_SYSTEM_PROMPT, LOCAL_SYSTEM_PROMPT):
+        flat = _flat(prompt)
+        assert "unless compute_compliance returned it" in flat
+        assert "without calling get_aircraft for that aircraft" in flat
+        assert "the directive prevails" in flat
+        assert "not in the registry" in flat
