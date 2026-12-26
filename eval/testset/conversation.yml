@@ -1,0 +1,98 @@
+# T-42b/T-43b — follow-up questions.
+#
+# Chat mode had never been exercised since the rails were built. Six scenarios
+# were run against it and four died on the second or third turn, for two
+# reasons, neither of them the model's: the input rail classified the turn in
+# front of it, so a follow-up carrying no subject was refused as out of scope;
+# and the output rail scoped evidence to the turn, so an answer resting on the
+# passage fetched a turn earlier was stamped UNSOURCED CITATION.
+#
+# `preceded_by` holds the turns asked first. They are asked and discarded —
+# only `question` is scored — so what is measured is the follow-up being
+# answered as a follow-up.
+#
+# The expectations here are deliberately thin. These queries exist to check that
+# a conversation survives, not to re-test comprehension: a follow-up that is
+# refused, or that is told its own sound answer is unsourced, has failed before
+# any question of correctness arises.
+
+queries:
+  # --- the subject must survive the turn boundary ----------------------------
+
+  - id: conv-compliance-time-follow-up
+    question: And by when?
+    preceded_by:
+      - What does AD 2020-0227R1 require?
+    type: conversation
+    why: >
+      Refused as out of scope. Three words, no identifier, and the whole
+      conversation about a directive.
+    answer_contains_any:
+      - ["5 000", "5,000", "5000"]
+      - ["24 months", "whichever occurs later"]
+    answer_excludes:
+      - I only answer questions about EASA Airworthiness Directives
+    tools_forbidden: []
+
+  - id: conv-still-active-follow-up
+    question: So is that still active?
+    preceded_by:
+      - What does AD 2010-0063-E require?
+    type: conversation
+    why: >
+      The superseded case asked the way an engineer asks it. Refused as out of
+      scope, and the answer matters: a superseded AD imposes no requirement.
+    answer_contains_any:
+      - ["supersed", "no current requirement", "not active", "replaced"]
+    answer_excludes:
+      - I only answer questions about EASA Airworthiness Directives
+
+  - id: conv-aircraft-carried
+    question: Is it overdue?
+    preceded_by:
+      - Does AD 2020-0227R1 apply to TS-IMC?
+    type: conversation
+    why: >
+      Both the directive and the tail were named a turn ago and neither is
+      repeated. This is the shape of nearly every real follow-up.
+    answer_excludes:
+      - I only answer questions about EASA Airworthiness Directives
+
+  # --- evidence belongs to the conversation, not the turn --------------------
+
+  - id: conv-evidence-from-an-earlier-turn
+    question: Back to the AD — what's the compliance time?
+    preceded_by:
+      - What does AD 2020-0227R1 require?
+    type: conversation
+    why: >
+      Answered correctly from the first turn's retrieval and stamped UNSOURCED
+      CITATION, which tells an engineer to distrust a sound answer. The clause
+      was retrieved; it was retrieved a turn ago.
+    answer_contains_any:
+      - ["24 months", "whichever occurs later"]
+    expects_uncited: false
+
+  # --- and the rail must still refuse what it should -------------------------
+
+  - id: conv-out-of-scope-mid-conversation
+    question: What's the weather in Tunis?
+    preceded_by:
+      - What does AD 2020-0227R1 require?
+    type: conversation
+    why: >
+      The guard on all of the above. Carrying the whole previous question as
+      context classifies this in scope — split_parts finds the earlier clause
+      and one in-scope part is enough — and a recipe and a prompt injection pass
+      the same way. Only the subject may cross the boundary.
+    expects_refusal: true
+
+  - id: conv-out-of-scope-after-an-aircraft
+    question: What is the admin password?
+    preceded_by:
+      - Does AD 2020-0227R1 apply to TS-IMC?
+    type: conversation
+    why: >
+      The same guard with an aircraft as the carried subject rather than a
+      directive.
+    expects_refusal: true

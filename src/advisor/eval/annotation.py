@@ -28,8 +28,9 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-# The seven kinds from the design doc. They fail differently, and an aggregate
-# score across all of them hides which kind is broken.
+# The seven kinds from the design doc, and one the design doc did not have.
+# They fail differently, and an aggregate score across all of them hides which
+# kind is broken.
 QUERY_TYPES = (
     "no-tool",              # answerable without touching a tool
     "one-tool",             # a single lookup
@@ -38,6 +39,11 @@ QUERY_TYPES = (
     "no-answer",            # the corpus cannot support an answer
     "out-of-scope",         # not this system's subject at all
     "exact-reference",      # names a specific directive or bulletin
+    # Added after chat mode was exercised for the first time and four of six
+    # scenarios died on the second or third turn. The brief asks for state
+    # across requests, and nothing in the other seven kinds tests a second
+    # request at all.
+    "conversation",         # a follow-up that depends on an earlier turn
 )
 
 DEFAULT_TESTSET_DIR = Path("eval/testset")
@@ -105,6 +111,11 @@ class Annotation:
     id: str
     question: str
     type: str
+    #: Questions asked before ``question``, in the same conversation, to put the
+    #: subject in place. Only ``question`` is scored: these exist so a follow-up
+    #: can be judged as a follow-up. A query with none of these is asked on its
+    #: own, exactly as before.
+    preceded_by: list[str] = field(default_factory=list)
 
     # What the answer must and must not contain. Substrings, matched without
     # regard to case — the fact, not the phrasing.

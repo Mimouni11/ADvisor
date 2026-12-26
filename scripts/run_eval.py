@@ -93,7 +93,24 @@ def main() -> int:
               + (", failures will be asked again" if args.retry_failures
                  else ""))
 
-    agent = build_agent(settings, system_prompt=prompt_for(settings.provider))
+    # A checkpointer, because the test set now holds multi-turn queries and a
+    # follow-up has nothing to follow without one. Single-turn queries pass no
+    # thread id and are unaffected.
+    from langgraph.checkpoint.memory import MemorySaver  # noqa: PLC0415
+
+    agent = build_agent(settings, system_prompt=prompt_for(settings.provider),
+                        checkpointer=MemorySaver())
+
+    def ask(question, earlier=(), thread_id=None):
+        """One query, with any turns that must come before it.
+
+        The earlier turns are asked and discarded: they exist to put the
+        subject in place so the scored question is judged as the follow-up it
+        is.
+        """
+        for turn in earlier:
+            agent.ask(turn, thread_id=thread_id)
+        return agent.ask(question, thread_id=thread_id)
 
     def report(kind: str, query_id: str) -> None:
         if kind == "asking":
@@ -101,7 +118,7 @@ def main() -> int:
         else:
             print(f"\r{MARKS.get(kind, '  ')} {query_id}", flush=True)
 
-    result = run(annotations, agent.ask, directory,
+    result = run(annotations, ask, directory,
                  resume=bool(args.resume), provider=settings.provider,
                  model=settings.model, on_event=report,
                  retry_failures=args.retry_failures)
