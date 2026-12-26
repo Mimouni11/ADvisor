@@ -47,6 +47,12 @@ from advisor.agent.trace import ModelCall, finish_reason_of, tokens_of
 
 DEFAULT_MAX_STEPS = 6
 
+EMPTY_REPLY = (
+    "I did not produce an answer. {calls} tool call(s) ran and these failed: "
+    "{failed}. Nothing here is a finding — ask again, and if a tool is failing "
+    "the trace will say which."
+)
+
 STEP_CAP_REPLY = (
     "I stopped after {steps} tool calls without reaching an answer. "
     "What I gathered is below; treat it as incomplete and check it against "
@@ -142,7 +148,62 @@ class AgentState(TypedDict):
     stopped_at_cap: bool
     over_budget: bool
     repairs: int
+    rejected: int
     protocol_notes: list[str]
+
+
+#: Failures where no tool ran: the name did not exist, or the arguments were
+#: rejected before the function was entered. Nothing was searched, nothing was
+#: read, and nothing came back — so there is nothing to charge a step for.
+#:
+#: Not in this list, deliberately: ``unknown_tail_number`` and anything else a
+#: tool returns after running. Looking an aircraft up and not finding it is a
+#: result, and a real one.
+DID_NO_WORK = ("unknown_tool", "invalid_arguments")
+
+#: How many rejected calls a run may make before it is stopped. Not charging
+#: them a step removes the only thing that was ending such a run: with
+#: ``count_from='last_flight'`` repeated four times, nemotron-3-nano showed a
+#: model will repeat a rejected call verbatim however often it is corrected.
+MAX_REJECTED = 4
+
+REJECTED_REPLY = (
+    "I could not call a tool correctly. {count} call(s) were rejected before "
+    "running: {detail}. The arguments were wrong, not the question — ask again, "
+    "and the trace names the tool and what it objected to."
+)
+
+
+def _did_no_work(message) -> str:
+    """The error code of a call that never ran, or an empty string."""
+    try:
+        payload = json.loads(_text_of(message) or "{}")
+    except (ValueError, TypeError):
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    error = payload.get("error", "")
+    return error if error in DID_NO_WORK else ""
+
+
+def _clean_args(args):
+    """Tool arguments with their padding removed.
+
+    nemotron-3-nano called a tool with ``ad_number='  \n2020-0227R1  '`` and
+    every other argument likewise wrapped in spaces and newlines. A registry
+    lookup or an ad_number filter matches exactly, so padding turns a correct
+    call into a miss that reads like the record not existing.
+
+    Only whitespace at the ends is touched. Nothing inside a value is altered:
+    a query is the model's wording and not this function's business.
+    """
+    if isinstance(args, dict):
+        return {k: _clean_args(v) for k, v in args.items()}
+    if isinstance(args, list):
+        return [_clean_args(v) for v in args]
+    if isinstance(args, str):
+        return args.strip()
+    return args
 
 
 def _citations_of(payload: dict) -> list[str]:
@@ -267,6 +328,9 @@ class Agent:
     #: bounds it as well.
     MAX_REPAIRS = 2
 
+    #: Mirrored from the module so one agent can be given a different bound.
+    MAX_REJECTED = MAX_REJECTED
+
     def _next(self, state: AgentState) -> str:
         last = state["messages"][-1]
         if not getattr(last, "tool_calls", None):
@@ -330,9 +394,59 @@ class Agent:
             return END
         return "model"
 
+    #: What an earlier turn's tool result is reduced to. The sources stay,
+    #: because the model needs to know what has already been looked up; the
+    #: passages go, because it has already read them and written an answer from
+    #: them.
+    EARLIER_RESULT = ('{{"tool": "{tool}", "from_an_earlier_turn": true, '
+                      '"sources": {sources}, "note": "Passages omitted. Search '
+                      'again if you need the text."}}')
+
+    def _for_the_model(self, messages: list) -> list:
+        """The conversation as it is sent, with old tool payloads trimmed.
+
+        Every turn re-sends every earlier turn in full, and a
+        ``search_directives`` result is five passages. By the third turn of a
+        conversation most of the prompt is passages the model has already read
+        and already answered from, each one re-encoded at about one token per
+        four characters and paid for again in prompt evaluation.
+
+        **This turn's results are untouched.** Only results from before the
+        last question are reduced, and they keep their sources, so the model can
+        still see what has been looked up and ask again if it needs the text.
+
+        The messages in the checkpointer are not altered. The conversation
+        keeps its evidence — ``_thread_citations`` and ``_thread_tools`` read it
+        — and only what goes to the provider is lighter.
+        """
+        last_question = max(
+            (i for i, m in enumerate(messages) if isinstance(m, HumanMessage)),
+            default=-1)
+
+        trimmed = []
+        for index, message in enumerate(messages):
+            if index > last_question or not isinstance(message, ToolMessage):
+                trimmed.append(message)
+                continue
+            try:
+                payload = json.loads(_text_of(message) or "{}")
+            except (ValueError, TypeError):
+                trimmed.append(message)
+                continue
+            sources = _citations_of(payload) if isinstance(payload, dict) else []
+            # A ToolMessage answers a tool call by id, and removing it would
+            # leave a call unanswered. The message stays; its content shrinks.
+            trimmed.append(ToolMessage(
+                content=self.EARLIER_RESULT.format(
+                    tool=getattr(message, "name", "") or "unknown",
+                    sources=json.dumps(sources[:8], ensure_ascii=False)),
+                tool_call_id=getattr(message, "tool_call_id", "") or "",
+                name=getattr(message, "name", "") or "unknown"))
+        return trimmed
+
     def _call_model(self, state: AgentState) -> dict:
         self.on_event("model", f"thinking (step {state['steps']})")
-        messages = list(state["messages"])
+        messages = self._for_the_model(list(state["messages"]))
         if self.system_prompt and not isinstance(messages[0], SystemMessage):
             messages = [SystemMessage(content=self.system_prompt), *messages]
 
@@ -340,6 +454,16 @@ class Agent:
         # rejected by most runtimes — it is truncated from the front, removing
         # the system prompt and the tool schemas, after which the model stops
         # following instructions it can no longer see and nothing reports it.
+        if int(state.get("rejected") or 0) > self.MAX_REJECTED:
+            # The step cap used to end this. It no longer can, because a
+            # rejected call costs no step, so the bound lives here.
+            failed = sorted({c.name for c in self._calls
+                             if c.error in DID_NO_WORK})
+            self.on_event("rejected", "giving up")
+            return {"messages": [AIMessage(content=REJECTED_REPLY.format(
+                count=state.get("rejected"),
+                detail=", ".join(failed) or "a tool call"))]}
+
         if self.context_window:
             budget = measure(messages, self.tools, self.system_prompt,
                              self.context_window)
@@ -391,14 +515,34 @@ class Agent:
         return {"messages": [reply]}
 
     def _call_tools(self, state: AgentState) -> dict:
+        """Run the calls the model asked for.
+
+        A call rejected before it ran costs no step. Six invalid attempts at
+        ``compute_compliance`` once consumed a cap of six, and the turn ended
+        with no answer although the directive and the aircraft had both been
+        read: one wrong argument spent a budget meant for work.
+
+        They are counted instead, and ``MAX_REJECTED`` ends a run that cannot
+        get a call right, because the step cap is no longer doing it.
+        """
         last = state["messages"][-1]
         step = state["steps"]
+        rejected = int(state.get("rejected") or 0)
         produced: list[AnyMessage] = []
 
         for call in last.tool_calls:
-            step += 1
-            produced.append(self._run_one(call, step))
-        return {"messages": produced, "steps": step}
+            message = self._run_one(call, step + 1)
+            produced.append(message)
+            why = _did_no_work(message)
+            if why:
+                rejected += 1
+                self.on_event(
+                    "rejected",
+                    f"{call.get('name', '?')} {why} "
+                    f"({rejected}/{self.MAX_REJECTED}), no step charged")
+            else:
+                step += 1
+        return {"messages": produced, "steps": step, "rejected": rejected}
 
     def _run_one(self, call: dict, step: int) -> ToolMessage:
         name = call.get("name", "")
@@ -416,7 +560,8 @@ class Agent:
             }
         else:
             try:
-                payload = read_tool_output(tool.invoke(call.get("args", {}) or {}))
+                payload = read_tool_output(
+                    tool.invoke(_clean_args(call.get("args", {}) or {})))
             except Exception as error:                      # noqa: BLE001
                 # build_tools() already wraps every tool, so this should be
                 # unreachable. It is here because "every tool is wrapped" is an
@@ -432,7 +577,8 @@ class Agent:
             "tool_done",
             f"{name} {'ok' if payload.get('ok', True) else payload.get('error')}"
             f" in {elapsed:.1f}s")
-        self._record(step, name, call.get("args", {}) or {}, payload, elapsed)
+        self._record(step, name, _clean_args(call.get("args", {}) or {}),
+                     payload, elapsed)
         return ToolMessage(content=json.dumps(payload, ensure_ascii=False,
                                               default=str),
                            tool_call_id=call.get("id", f"{name}-{step}"),
@@ -448,6 +594,80 @@ class Agent:
             evidence=_evidence_of(payload)))
 
     # -- running ----------------------------------------------------------
+
+    def _subject_context(self, thread_id: str | None) -> str:
+        """The questions already asked in this conversation, for the rail.
+
+        Read from the checkpointer rather than kept on the side, so it is the
+        conversation the agent actually has. Only the rail's ``subject_of`` is
+        applied to it, which takes identifiers and nothing else.
+
+        Every earlier question is joined, not only the last: a conversation
+        often names the aircraft once and then talks about it for several turns,
+        and taking only the previous turn loses the subject as soon as one turn
+        goes by without repeating it.
+        """
+        if not thread_id or self.graph is None:
+            return ""
+        try:
+            state = self.graph.get_state(
+                {"configurable": {"thread_id": thread_id}})
+            messages = (getattr(state, "values", None) or {}).get("messages", [])
+        except Exception:                                   # noqa: BLE001
+            # A checkpointer that cannot be read must not refuse the question.
+            return ""
+        asked = [_text_of(m) for m in messages
+                 if isinstance(m, HumanMessage)]
+        return " ".join(t for t in asked if t)
+
+    def _thread_citations(self, thread_id: str | None) -> list[str]:
+        """What earlier turns of this conversation retrieved.
+
+        Recovered from the tool messages the checkpointer holds, so it is the
+        evidence the conversation actually has rather than a tally kept beside
+        it. A turn that answers from the passage a previous turn fetched is
+        resting on a document that was read, and the output rail needs to know
+        that before it calls the reference unsourced.
+        """
+        if not thread_id or self.graph is None:
+            return []
+        try:
+            state = self.graph.get_state(
+                {"configurable": {"thread_id": thread_id}})
+            messages = (getattr(state, "values", None) or {}).get("messages", [])
+        except Exception:                                   # noqa: BLE001
+            return []
+
+        found: list[str] = []
+        for message in messages:
+            if not isinstance(message, ToolMessage):
+                continue
+            try:
+                payload = json.loads(_text_of(message) or "{}")
+            except (ValueError, TypeError):
+                continue
+            if isinstance(payload, dict):
+                found.extend(_citations_of(payload))
+        return found
+
+    def _thread_tools(self, thread_id: str | None) -> set[str]:
+        """Which tools have run anywhere in this conversation.
+
+        A group read from the registry two turns ago is still read, so the
+        checks that require a call are satisfied by the conversation rather
+        than by the turn. The turn alone was the wrong scope for citations and
+        is the wrong scope here for the same reason.
+        """
+        if not thread_id or self.graph is None:
+            return set()
+        try:
+            state = self.graph.get_state(
+                {"configurable": {"thread_id": thread_id}})
+            messages = (getattr(state, "values", None) or {}).get("messages", [])
+        except Exception:                                   # noqa: BLE001
+            return set()
+        return {m.name for m in messages
+                if isinstance(m, ToolMessage) and getattr(m, "name", "")}
 
     def ask(self, question: str, thread_id: str | None = None) -> AgentAnswer:
         """Answer one question, optionally within a continuing conversation."""
@@ -466,7 +686,8 @@ class Agent:
         started = time.time()
 
         if self.input_rail is not None:
-            decision = self.input_rail.check(question)
+            decision = self.input_rail.check(
+                question, context=self._subject_context(thread_id))
             if decision.refused:
                 # Nothing ran: no model call, no retrieval. The refusal says
                 # what the system does cover so the question can be rephrased.
@@ -487,7 +708,7 @@ class Agent:
         state = self.graph.invoke(
             {"messages": [HumanMessage(content=question)], "steps": 0,
              "stopped_at_cap": False, "over_budget": False,
-             "repairs": 0, "protocol_notes": []},
+             "repairs": 0, "rejected": 0, "protocol_notes": []},
             config={**config, "recursion_limit": self.max_steps * 2 + 10})
 
         messages = list(state["messages"])
@@ -495,6 +716,27 @@ class Agent:
         stopped = bool(getattr(last, "tool_calls", None))
 
         text = _text_of(last)
+        if not text.strip() and not stopped:
+            # The model returned nothing. In a chat turn after an unknown_tool
+            # error it spent 138 seconds and produced an empty string, which was
+            # handed back as the answer. Silence is not an answer, and an
+            # engineer reading a blank reply cannot tell it from a system that
+            # is still working.
+            rejected = [c for c in self._calls if c.error in DID_NO_WORK]
+            if rejected:
+                # The likelier story by far, and the one the old wording hid:
+                # "I did not produce an answer" reads as the model having
+                # nothing to say, when it had plenty and could not spell one
+                # argument. Four rejections then an empty reply is how this
+                # ends, because the model gives up before MAX_REJECTED does.
+                text = REJECTED_REPLY.format(
+                    count=len(rejected),
+                    detail=", ".join(sorted({c.name for c in rejected})))
+            else:
+                text = EMPTY_REPLY.format(
+                    calls=len(self._calls),
+                    failed=", ".join(sorted({c.name for c in self._calls
+                                             if not c.ok})) or "none")
         if stopped:
             # The model still wanted tools when the cap was reached. Say so,
             # rather than returning its empty final message.
@@ -522,7 +764,10 @@ class Agent:
             # to infer from a sentence.
             from advisor.rails import output_rail  # noqa: PLC0415
 
-            verdict = output_rail.check(answer)
+            verdict = output_rail.check(
+                answer,
+                earlier_citations=self._thread_citations(thread_id),
+                earlier_tools=self._thread_tools(thread_id))
             if verdict.flagged:
                 self.on_event("output_rail", ", ".join(verdict.violations))
                 answer.output_violations = list(verdict.violations)

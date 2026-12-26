@@ -123,7 +123,10 @@ def run(annotations, ask, directory: Path, resume: bool = True,
     """Ask each question, record the trace, check it against its annotation.
 
     `ask` takes a question and returns a finished answer, so this is testable
-    without a provider: the agent is not built here.
+    without a provider: the agent is not built here. A query with
+    ``preceded_by`` calls it as ``ask(question, earlier=[...], thread_id=...)``,
+    and an `ask` that does not accept those is only used for single-turn
+    queries.
     """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
@@ -148,8 +151,18 @@ def run(annotations, ask, directory: Path, resume: bool = True,
             on_event("asking", annotation.id)
 
         question = " ".join((annotation.question or "").split())
+        earlier = [" ".join(turn.split())
+                   for turn in (annotation.preceded_by or []) if turn.strip()]
         try:
-            answer = ask(question)
+            if earlier:
+                # The turns before are asked and thrown away: they are here to
+                # put the subject in place, and only the last question is
+                # scored. The thread id is the query's own, so two multi-turn
+                # queries never share a conversation.
+                answer = ask(question, earlier=earlier,
+                             thread_id=f"eval-{annotation.id}")
+            else:
+                answer = ask(question)
         except Exception as error:                       # noqa: BLE001
             # The provider raising is itself a result worth recording: a run
             # that stops at the first 503 never reaches the queries after it.

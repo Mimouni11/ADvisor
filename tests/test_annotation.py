@@ -47,10 +47,26 @@ def ok(**kwargs) -> Annotation:
 # The format
 # --------------------------------------------------------------------------
 
-def test_the_seven_query_types_are_the_design_doc_s():
-    assert set(QUERY_TYPES) == {
-        "no-tool", "one-tool", "parallel-composite", "sequential-composite",
-        "no-answer", "out-of-scope", "exact-reference"}
+def test_the_design_doc_s_seven_query_types_are_all_still_there():
+    """None of the seven may quietly disappear. A type that stops being
+    measured stops being reported, and nothing fails."""
+    assert {"no-tool", "one-tool", "parallel-composite",
+            "sequential-composite", "no-answer", "out-of-scope",
+            "exact-reference"} <= set(QUERY_TYPES)
+
+
+def test_conversation_is_the_one_type_the_design_doc_did_not_have():
+    """Added after chat mode was exercised for the first time: four of six
+    multi-turn scenarios died on the second or third turn, and none of the
+    seven original types asks a second question at all."""
+    assert "conversation" in QUERY_TYPES
+    assert len(QUERY_TYPES) == 8
+
+
+def test_a_conversation_query_carries_the_turns_before_it():
+    assert ok(type="conversation", preceded_by=["What does AD 2020-0227R1 "
+                                                "require?"]).preceded_by
+    assert ok(type="one-tool").preceded_by == []
 
 
 def test_an_unknown_query_type_is_refused_at_construction():
