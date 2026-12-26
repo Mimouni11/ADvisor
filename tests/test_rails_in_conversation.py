@@ -201,3 +201,99 @@ class TestTrimmingEarlierPayloads:
         # One of two payloads survives whole, so about half is the most a
         # two-turn conversation can save. The saving grows with the turns.
         assert after < before * 0.55
+
+
+# --------------------------------------------------------------------------
+# A deadline counted from something the directive never said
+# --------------------------------------------------------------------------
+
+class _Call:
+    def __init__(self, name, arguments=None, evidence=()):
+        self.name = name
+        self.arguments = arguments or {}
+        self.evidence = list(evidence)
+
+
+class _Answer:
+    def __init__(self, text="", tool_calls=(), citations=()):
+        self.text = text
+        self.tool_calls = list(tool_calls)
+        self.citations = list(citations)
+        self.refused_by_rail = False
+
+
+class TestTheBasisOfACalculation:
+    """gemini-3.1-flash-lite reported AD 2020-0227R1 overdue for TS-IMC, with a
+    date and a correct citation of the calculator. Its limit is 2028-02-29. It
+    had counted from the aeroplane's 2014 first flight, for an AD whose interval
+    runs "after 02 November 2020".
+
+    Every existing check passed: the calculator ran, the reference point was
+    stated in the answer, and the arguments were valid. Validation catches
+    malformed arguments, not wrong ones.
+    """
+
+    #: The real clause, from the indexed corpus.
+    REAL = ("Within 5 000 flight hours or 24 months, whichever occurs later "
+            "after 02 November 2020 [the effective date of original issue of "
+            "this AD], modify the installation of the electrical harness.")
+
+    #: An AD that does anchor to first flight. 222 of 1,306 required-action
+    #: passages in this corpus do, so the check must not block them.
+    ANCHORED = ("Within 100 flight cycles since the aircraft first flight, "
+                "accomplish an inspection of the attachment fittings.")
+
+    def test_a_first_flight_basis_no_passage_supports_is_flagged(self):
+        from advisor.rails.output_rail import basis_unsupported
+
+        assert basis_unsupported(_Answer(
+            text="Yes, AD 2020-0227R1 is overdue for TS-IMC.",
+            tool_calls=[
+                _Call("search_directives", evidence=[{"text": self.REAL}]),
+                _Call("compute_compliance",
+                      {"count_from": "first_flight", "whichever": "later"}),
+            ]))
+
+    def test_a_first_flight_basis_the_directive_states_is_not_flagged(self):
+        from advisor.rails.output_rail import basis_unsupported
+
+        assert not basis_unsupported(_Answer(
+            text="The inspection is overdue.",
+            tool_calls=[
+                _Call("search_directives", evidence=[{"text": self.ANCHORED}]),
+                _Call("compute_compliance", {"count_from": "first_flight"}),
+            ]))
+
+    def test_the_default_basis_is_never_flagged(self):
+        """count_from defaults to last_action, so the check only looks at a
+        basis the model chose to override."""
+        from advisor.rails.output_rail import basis_unsupported
+
+        for args in ({}, {"count_from": "last_action"},
+                     {"count_from": " last_action "}):
+            assert not basis_unsupported(_Answer(
+                text="Not overdue.",
+                tool_calls=[
+                    _Call("search_directives", evidence=[{"text": self.REAL}]),
+                    _Call("compute_compliance", args)]))
+
+    def test_an_answer_with_no_calculation_is_not_flagged(self):
+        from advisor.rails.output_rail import basis_unsupported
+
+        assert not basis_unsupported(_Answer(
+            text="AD 2020-0227R1 applies to TS-IMC.",
+            tool_calls=[_Call("search_directives",
+                              evidence=[{"text": self.REAL}])]))
+
+    def test_the_whole_run_is_searched_for_the_anchor(self):
+        """The passage naming first flight may have come from an earlier call
+        than the one the deadline was drawn from."""
+        from advisor.rails.output_rail import basis_unsupported
+
+        assert not basis_unsupported(_Answer(
+            text="Overdue.",
+            tool_calls=[
+                _Call("search_directives", evidence=[{"text": "Unrelated."}]),
+                _Call("search_directives", evidence=[{"text": self.ANCHORED}]),
+                _Call("compute_compliance", {"count_from": "first_flight"}),
+            ]))

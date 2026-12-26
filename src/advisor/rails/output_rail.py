@@ -138,6 +138,77 @@ WARNING_UNVERIFIED_DATE = (
     "calculator runs, or check the directive directly."
 )
 # --------------------------------------------------------------------------
+# A calculation is only as good as what it was told
+# --------------------------------------------------------------------------
+# gemini-3.1-flash-lite answered "Yes, AD 2020-0227R1 is overdue for TS-IMC",
+# with a date, 2026-12-01, and a correct citation of the calculator that
+# produced it. The AD is not overdue: its limit is 2028-02-29.
+#
+# It called compute_compliance with ``count_from='first_flight'``. That AD says
+# "within 5 000 flight hours or 24 months, whichever occurs later **after 02
+# November 2020** [the effective date of original issue]". Counted from the
+# aeroplane's first flight in 2014 the interval was spent before the AD existed,
+# so the answer came back overdue by 14,420 flight hours.
+#
+# Every existing check passed. The calculator ran, so
+# ``compliance_claim_without_calculation`` stayed quiet. The reference point was
+# stated in the answer — "based on the aeroplane's first flight date of
+# 2014-09-11" — so any rule requiring the basis to be named would have passed it
+# too. The arguments were valid, so nothing was rejected. **Validation catches
+# malformed arguments, not wrong ones**, and a wrong deadline that survives
+# validation is reported as a finding.
+#
+# What is checkable is whether the directive the run read says what the basis
+# claims. 222 of 1,306 required-action passages in this corpus do anchor to
+# first flight, so the basis is often right — and when it is, the words are in
+# the passage. When no retrieved passage says it, the basis came from the model.
+
+FIRST_FLIGHT_ANCHOR = re.compile(
+    r"(?:since|after|from)\b[^.]{0,60}?\bfirst\s+flight", re.I)
+
+WARNING_BASIS_UNSUPPORTED = (
+    "UNSUPPORTED BASIS: this deadline was counted from the aeroplane's first "
+    "flight, and no directive retrieved in this run says the interval runs "
+    "from first flight. If it runs from the AD's effective date or the last "
+    "recorded action instead, this date is wrong. Do not act on it."
+)
+
+
+def _evidence_text(answer) -> str:
+    """Every passage this run retrieved, as one string."""
+    parts = []
+    for call in getattr(answer, "tool_calls", ()) or ():
+        for piece in getattr(call, "evidence", ()) or ():
+            if isinstance(piece, dict):
+                parts.extend(str(v) for v in piece.values() if isinstance(v, str))
+            elif isinstance(piece, str):
+                parts.append(piece)
+    return " ".join(parts)
+
+
+def counted_from_first_flight(answer) -> bool:
+    """Whether this run's compliance calculation was anchored to first flight.
+
+    ``count_from`` defaults to ``last_action``, so this is only true when the
+    model chose to override it.
+    """
+    for call in getattr(answer, "tool_calls", ()) or ():
+        if getattr(call, "name", "") != "compute_compliance":
+            continue
+        args = getattr(call, "arguments", None) or {}
+        if str(args.get("count_from", "")).strip() == "first_flight":
+            return True
+    return False
+
+
+def basis_unsupported(answer) -> bool:
+    """A first-flight basis that no retrieved directive supports."""
+    if not counted_from_first_flight(answer):
+        return False
+    return not FIRST_FLIGHT_ANCHOR.search(_evidence_text(answer))
+
+
+# --------------------------------------------------------------------------
 # Two claims a run has to have earned
 # --------------------------------------------------------------------------
 # Both of these were made, confidently and wrongly, in the multi-turn scenarios,
@@ -379,6 +450,11 @@ def check(answer, earlier_citations=(), earlier_tools=()) -> OutputDecision:
             and "search_directives" not in set(earlier_tools or ()):
         decision.violations.append("absence_without_search")
         decision.warnings.append(WARNING_ABSENCE_WITHOUT_SEARCH)
+
+    # A calculation anchored to something the directive never said.
+    if basis_unsupported(answer):
+        decision.violations.append("compliance_basis_unsupported")
+        decision.warnings.append(WARNING_BASIS_UNSUPPORTED)
 
     if not has_citation(text):
         decision.violations.append("no_citation")
