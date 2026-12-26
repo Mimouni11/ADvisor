@@ -137,6 +137,68 @@ WARNING_UNVERIFIED_DATE = (
     "calculation produced. Do not act on it. Ask again so the compliance "
     "calculator runs, or check the directive directly."
 )
+# --------------------------------------------------------------------------
+# Two claims a run has to have earned
+# --------------------------------------------------------------------------
+# Both of these were made, confidently and wrongly, in the multi-turn scenarios,
+# and both passed every rail there was because the citation beside them was
+# real. What was missing was not a source but a *call*.
+
+#: A group or serial **asserted of a named aircraft**. The subject is what
+#: matters: "Required action (1) applies to Group 1, Group 2 and Group 3
+#: aeroplanes" quotes the directive and is exactly right, while "TS-IMC is an
+#: ATR 72-212A (Group 2)" decides the case — and in the scenario that produced
+#: it, get_aircraft was never called in that turn or any other. So the claim is
+#: only looked for in a sentence that names a tail.
+GROUP_CLAIM = re.compile(r"\bgroup\s*\d\b", re.I)
+MSN_CLAIM = re.compile(r"\b(?:MSN|serial\s+number)\s*(?:is\s*)?\d{3,5}\b",
+                       re.I)
+
+#: Sentence ends, for deciding what a claim is about. Crude on purpose: an
+#: over-long span risks a false positive, and a false positive here is a warning
+#: on a correct answer, which is the mistake this branch exists to stop making.
+SENTENCE = re.compile(r"(?<=[.!?])\s+|\n")
+
+
+def claims_about_a_named_aircraft(text: str) -> bool:
+    """Whether a group or serial is asserted of an aircraft this run names.
+
+    Read sentence by sentence, because an answer legitimately quotes a
+    directive's groups in one sentence and names an aircraft in another.
+    """
+    for sentence in SENTENCE.split(text or ""):
+        if not TAIL_NUMBER.search(sentence):
+            continue
+        if GROUP_CLAIM.search(sentence) or MSN_CLAIM.search(sentence):
+            return True
+    return False
+
+
+#: "No specific AD for the ATR 72 family is found in the EASA database." Said
+#: after searching *policy* for "ATR 72 fleet". The corpus holds 660 directives
+#: across both families. A false negative is the most dangerous thing this
+#: system can say, because it reads as a clearance to fly.
+NO_DIRECTIVE_CLAIM = re.compile(
+    r"\bno\s+(?:specific\s+|applicable\s+|current\s+|open\s+|relevant\s+)?"
+    r"(?:ADs?|airworthiness\s+directives?|directives?)\b"
+    r"[^.]{0,80}?\b(?:found|exist|exists|apply|applies|are\s+there|"
+    r"in\s+the\s+(?:EASA\s+)?(?:database|corpus))\b"
+    r"|\bthere\s+are\s+no\s+(?:ADs?|airworthiness\s+directives?|directives?)\b",
+    re.I)
+
+WARNING_GROUP_WITHOUT_REGISTRY = (
+    "UNVERIFIED AIRCRAFT CLAIM: this answer states a group, serial number or "
+    "configuration for an aircraft that was never looked up in this "
+    "conversation. Applicability turns on it. Ask again so the registry is "
+    "read."
+)
+WARNING_ABSENCE_WITHOUT_SEARCH = (
+    "UNSEARCHED ABSENCE: this answer says no directive applies, and no "
+    "directive search was run to establish that. Absence of a search is not "
+    "absence of a requirement. Do not treat this as a clearance."
+)
+
+
 WARNING_CITATION_WITHOUT_EVIDENCE = (
     "UNSOURCED CITATION: this answer names a directive or clause that this run "
     "never retrieved. The reference came from the model, not from a document. "
@@ -253,8 +315,26 @@ def unsourced(text: str, citations) -> bool:
     return not (claimed & retrieved)
 
 
-def check(answer) -> OutputDecision:
-    """Check a finished run's answer against what the run actually did."""
+def check(answer, earlier_citations=(), earlier_tools=()) -> OutputDecision:
+    """Check a finished run's answer against what the run actually did.
+
+    ``earlier_citations`` is what earlier turns of the same conversation
+    retrieved. A conversation is one piece of work: a follow-up answered from
+    the passage fetched a turn ago rests on a document that was read, and until
+    this was passed in, such an answer was stamped
+
+        UNSOURCED CITATION: ... The reference came from the model, not from a
+        document. Do not act on it.
+
+    on answers that were correct, accurately quoted and properly attributed —
+    "which limit governs?" and "Back to the AD — what's the compliance time?"
+    both, in a conversation whose first turn had retrieved the clause. Telling
+    an engineer to distrust a sound answer is worse than saying nothing, because
+    it is the warning that gets ignored next time.
+
+    What it does not loosen: an answer citing something **no** turn retrieved is
+    still flagged. The evidence has to exist somewhere in the conversation.
+    """
     text = (getattr(answer, "text", "") or "").strip()
     decision = OutputDecision(text=text)
 
@@ -283,11 +363,29 @@ def check(answer) -> OutputDecision:
         decision.violations.append("compliance_claim_without_calculation")
         decision.warnings.append(WARNING_UNVERIFIED_DATE)
 
+    # An aircraft's group, serial or configuration decides applicability, and
+    # only the registry knows it. Checked against the whole conversation: a
+    # group read two turns ago is still read.
+    folded = ascii_dashes(text)
+    if claims_about_a_named_aircraft(folded) \
+            and "get_aircraft" not in tools_used \
+            and "get_aircraft" not in set(earlier_tools or ()):
+        decision.violations.append("aircraft_claim_without_registry")
+        decision.warnings.append(WARNING_GROUP_WITHOUT_REGISTRY)
+
+    # "No AD applies" is a finding, and a search is what makes it one.
+    if NO_DIRECTIVE_CLAIM.search(folded) \
+            and "search_directives" not in tools_used \
+            and "search_directives" not in set(earlier_tools or ()):
+        decision.violations.append("absence_without_search")
+        decision.warnings.append(WARNING_ABSENCE_WITHOUT_SEARCH)
+
     if not has_citation(text):
         decision.violations.append("no_citation")
         decision.warnings.append(WARNING_NO_CITATION)
-    elif unsourced(text, getattr(answer, "citations", ())):
-        # Cited, but not from anything this run read.
+    elif unsourced(text, [*(getattr(answer, "citations", ()) or ()),
+                          *(earlier_citations or ())]):
+        # Cited, but not from anything this conversation read.
         decision.violations.append("citation_without_evidence")
         decision.warnings.append(WARNING_CITATION_WITHOUT_EVIDENCE)
 

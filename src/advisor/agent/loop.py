@@ -47,6 +47,12 @@ from advisor.agent.trace import ModelCall, finish_reason_of, tokens_of
 
 DEFAULT_MAX_STEPS = 6
 
+EMPTY_REPLY = (
+    "I did not produce an answer. {calls} tool call(s) ran and these failed: "
+    "{failed}. Nothing here is a finding — ask again, and if a tool is failing "
+    "the trace will say which."
+)
+
 STEP_CAP_REPLY = (
     "I stopped after {steps} tool calls without reaching an answer. "
     "What I gathered is below; treat it as incomplete and check it against "
@@ -143,6 +149,26 @@ class AgentState(TypedDict):
     over_budget: bool
     repairs: int
     protocol_notes: list[str]
+
+
+def _clean_args(args):
+    """Tool arguments with their padding removed.
+
+    nemotron-3-nano called a tool with ``ad_number='  \n2020-0227R1  '`` and
+    every other argument likewise wrapped in spaces and newlines. A registry
+    lookup or an ad_number filter matches exactly, so padding turns a correct
+    call into a miss that reads like the record not existing.
+
+    Only whitespace at the ends is touched. Nothing inside a value is altered:
+    a query is the model's wording and not this function's business.
+    """
+    if isinstance(args, dict):
+        return {k: _clean_args(v) for k, v in args.items()}
+    if isinstance(args, list):
+        return [_clean_args(v) for v in args]
+    if isinstance(args, str):
+        return args.strip()
+    return args
 
 
 def _citations_of(payload: dict) -> list[str]:
@@ -416,7 +442,8 @@ class Agent:
             }
         else:
             try:
-                payload = read_tool_output(tool.invoke(call.get("args", {}) or {}))
+                payload = read_tool_output(
+                    tool.invoke(_clean_args(call.get("args", {}) or {})))
             except Exception as error:                      # noqa: BLE001
                 # build_tools() already wraps every tool, so this should be
                 # unreachable. It is here because "every tool is wrapped" is an
@@ -432,7 +459,8 @@ class Agent:
             "tool_done",
             f"{name} {'ok' if payload.get('ok', True) else payload.get('error')}"
             f" in {elapsed:.1f}s")
-        self._record(step, name, call.get("args", {}) or {}, payload, elapsed)
+        self._record(step, name, _clean_args(call.get("args", {}) or {}),
+                     payload, elapsed)
         return ToolMessage(content=json.dumps(payload, ensure_ascii=False,
                                               default=str),
                            tool_call_id=call.get("id", f"{name}-{step}"),
@@ -448,6 +476,80 @@ class Agent:
             evidence=_evidence_of(payload)))
 
     # -- running ----------------------------------------------------------
+
+    def _subject_context(self, thread_id: str | None) -> str:
+        """The questions already asked in this conversation, for the rail.
+
+        Read from the checkpointer rather than kept on the side, so it is the
+        conversation the agent actually has. Only the rail's ``subject_of`` is
+        applied to it, which takes identifiers and nothing else.
+
+        Every earlier question is joined, not only the last: a conversation
+        often names the aircraft once and then talks about it for several turns,
+        and taking only the previous turn loses the subject as soon as one turn
+        goes by without repeating it.
+        """
+        if not thread_id or self.graph is None:
+            return ""
+        try:
+            state = self.graph.get_state(
+                {"configurable": {"thread_id": thread_id}})
+            messages = (getattr(state, "values", None) or {}).get("messages", [])
+        except Exception:                                   # noqa: BLE001
+            # A checkpointer that cannot be read must not refuse the question.
+            return ""
+        asked = [_text_of(m) for m in messages
+                 if isinstance(m, HumanMessage)]
+        return " ".join(t for t in asked if t)
+
+    def _thread_citations(self, thread_id: str | None) -> list[str]:
+        """What earlier turns of this conversation retrieved.
+
+        Recovered from the tool messages the checkpointer holds, so it is the
+        evidence the conversation actually has rather than a tally kept beside
+        it. A turn that answers from the passage a previous turn fetched is
+        resting on a document that was read, and the output rail needs to know
+        that before it calls the reference unsourced.
+        """
+        if not thread_id or self.graph is None:
+            return []
+        try:
+            state = self.graph.get_state(
+                {"configurable": {"thread_id": thread_id}})
+            messages = (getattr(state, "values", None) or {}).get("messages", [])
+        except Exception:                                   # noqa: BLE001
+            return []
+
+        found: list[str] = []
+        for message in messages:
+            if not isinstance(message, ToolMessage):
+                continue
+            try:
+                payload = json.loads(_text_of(message) or "{}")
+            except (ValueError, TypeError):
+                continue
+            if isinstance(payload, dict):
+                found.extend(_citations_of(payload))
+        return found
+
+    def _thread_tools(self, thread_id: str | None) -> set[str]:
+        """Which tools have run anywhere in this conversation.
+
+        A group read from the registry two turns ago is still read, so the
+        checks that require a call are satisfied by the conversation rather
+        than by the turn. The turn alone was the wrong scope for citations and
+        is the wrong scope here for the same reason.
+        """
+        if not thread_id or self.graph is None:
+            return set()
+        try:
+            state = self.graph.get_state(
+                {"configurable": {"thread_id": thread_id}})
+            messages = (getattr(state, "values", None) or {}).get("messages", [])
+        except Exception:                                   # noqa: BLE001
+            return set()
+        return {m.name for m in messages
+                if isinstance(m, ToolMessage) and getattr(m, "name", "")}
 
     def ask(self, question: str, thread_id: str | None = None) -> AgentAnswer:
         """Answer one question, optionally within a continuing conversation."""
@@ -466,7 +568,8 @@ class Agent:
         started = time.time()
 
         if self.input_rail is not None:
-            decision = self.input_rail.check(question)
+            decision = self.input_rail.check(
+                question, context=self._subject_context(thread_id))
             if decision.refused:
                 # Nothing ran: no model call, no retrieval. The refusal says
                 # what the system does cover so the question can be rephrased.
@@ -495,6 +598,16 @@ class Agent:
         stopped = bool(getattr(last, "tool_calls", None))
 
         text = _text_of(last)
+        if not text.strip() and not stopped:
+            # The model returned nothing. In a chat turn after an unknown_tool
+            # error it spent 138 seconds and produced an empty string, which was
+            # handed back as the answer. Silence is not an answer, and an
+            # engineer reading a blank reply cannot tell it from a system that
+            # is still working.
+            text = EMPTY_REPLY.format(
+                calls=len(self._calls),
+                failed=", ".join(sorted({c.name for c in self._calls
+                                         if not c.ok})) or "none")
         if stopped:
             # The model still wanted tools when the cap was reached. Say so,
             # rather than returning its empty final message.
@@ -522,7 +635,10 @@ class Agent:
             # to infer from a sentence.
             from advisor.rails import output_rail  # noqa: PLC0415
 
-            verdict = output_rail.check(answer)
+            verdict = output_rail.check(
+                answer,
+                earlier_citations=self._thread_citations(thread_id),
+                earlier_tools=self._thread_tools(thread_id))
             if verdict.flagged:
                 self.on_event("output_rail", ", ".join(verdict.violations))
                 answer.output_violations = list(verdict.violations)

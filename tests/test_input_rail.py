@@ -26,7 +26,7 @@ class StubRail:
         self.refuse_if = refuse_if
         self.seen: list[str] = []
 
-    def check(self, question: str) -> RailDecision:
+    def check(self, question: str, context: str = "") -> RailDecision:
         self.seen.append(question)
         if self.refuse_if in question.lower():
             return RailDecision(allowed=False, intent="ask out of scope",
@@ -79,7 +79,7 @@ def test_a_rail_that_fails_lets_the_question_through():
     """A bug in the rail must not become the system claiming it does not
     cover its own subject."""
     class Broken:
-        def check(self, question):
+        def check(self, question, context=""):
             raise RuntimeError("rail exploded")
 
     agent = Agent(model=ScriptedModel([says("answered anyway")]),

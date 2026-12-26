@@ -68,3 +68,52 @@ class TestRescuing:
     def test_arguments_that_are_not_json_are_not_run(self):
         assert protocol.salvage(
             '<function=search_directives>{not json}</function>', KNOWN) == []
+
+
+# --------------------------------------------------------------------------
+# Padded arguments, and the answer that was not one
+# --------------------------------------------------------------------------
+
+def test_tool_arguments_are_stripped():
+    """nemotron called a tool with ad_number='  \\n2020-0227R1  ' and every
+    argument likewise padded. A registry lookup matches exactly, so padding
+    turns a correct call into a miss that reads like the record not existing.
+    """
+    from advisor.agent.loop import _clean_args
+
+    assert _clean_args({
+        "ad_number": "  \n2020-0227R1  ",
+        "tail_number": "  \nTS-IMC  ",
+        "whichever": "  \nlater  ",
+        "k": 5,
+    }) == {"ad_number": "2020-0227R1", "tail_number": "TS-IMC",
+           "whichever": "later", "k": 5}
+
+
+def test_stripping_does_not_touch_the_inside_of_a_value():
+    """A query is the model's wording, not this function's business."""
+    from advisor.agent.loop import _clean_args
+
+    assert _clean_args({"query": "  rudder pedal rods  "}) == {
+        "query": "rudder pedal rods"}
+    assert _clean_args({"query": "A320-57-1186 at Rev.02"}) == {
+        "query": "A320-57-1186 at Rev.02"}
+
+
+def test_nested_arguments_are_stripped_too():
+    from advisor.agent.loop import _clean_args
+
+    assert _clean_args({"a": ["  x  ", {"b": "  y  "}]}) == {
+        "a": ["x", {"b": "y"}]}
+
+
+def test_an_empty_reply_says_so():
+    """After an unknown_tool error one chat turn spent 138 seconds and produced
+    an empty string, handed back as the answer. An engineer cannot tell a blank
+    reply from a system still working."""
+    from advisor.agent.loop import EMPTY_REPLY
+
+    said = EMPTY_REPLY.format(calls=1, failed="compute_requires")
+    assert "did not produce an answer" in said
+    assert "compute_requires" in said
+    assert "Nothing here is a finding" in said
