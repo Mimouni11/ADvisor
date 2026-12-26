@@ -52,6 +52,9 @@ def main() -> int:
                          "use after fixing what made them fail")
     ap.add_argument("--dry-run", action="store_true",
                     help="list what would be asked and stop")
+    ap.add_argument("--gemini", action="store_true",
+                    help="ask Gemini instead, whatever the environment says; "
+                         "model from ADVISOR_GEMINI_MODEL")
     ap.add_argument("--max-steps", type=int, default=None)
     args = ap.parse_args()
 
@@ -79,6 +82,10 @@ def main() -> int:
 
     try:
         overrides = {"max_steps": args.max_steps} if args.max_steps else {}
+        if args.gemini:
+            from advisor.config.settings import gemini_overrides  # noqa: PLC0415
+
+            overrides.update(gemini_overrides())
         settings = load_settings(**overrides)
     except ConfigError as error:
         print(f"configuration: {error}", file=sys.stderr)

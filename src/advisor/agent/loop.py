@@ -148,7 +148,42 @@ class AgentState(TypedDict):
     stopped_at_cap: bool
     over_budget: bool
     repairs: int
+    rejected: int
     protocol_notes: list[str]
+
+
+#: Failures where no tool ran: the name did not exist, or the arguments were
+#: rejected before the function was entered. Nothing was searched, nothing was
+#: read, and nothing came back — so there is nothing to charge a step for.
+#:
+#: Not in this list, deliberately: ``unknown_tail_number`` and anything else a
+#: tool returns after running. Looking an aircraft up and not finding it is a
+#: result, and a real one.
+DID_NO_WORK = ("unknown_tool", "invalid_arguments")
+
+#: How many rejected calls a run may make before it is stopped. Not charging
+#: them a step removes the only thing that was ending such a run: with
+#: ``count_from='last_flight'`` repeated four times, nemotron-3-nano showed a
+#: model will repeat a rejected call verbatim however often it is corrected.
+MAX_REJECTED = 4
+
+REJECTED_REPLY = (
+    "I could not call a tool correctly. {count} call(s) were rejected before "
+    "running: {detail}. The arguments were wrong, not the question — ask again, "
+    "and the trace names the tool and what it objected to."
+)
+
+
+def _did_no_work(message) -> str:
+    """The error code of a call that never ran, or an empty string."""
+    try:
+        payload = json.loads(_text_of(message) or "{}")
+    except (ValueError, TypeError):
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    error = payload.get("error", "")
+    return error if error in DID_NO_WORK else ""
 
 
 def _clean_args(args):
@@ -293,6 +328,9 @@ class Agent:
     #: bounds it as well.
     MAX_REPAIRS = 2
 
+    #: Mirrored from the module so one agent can be given a different bound.
+    MAX_REJECTED = MAX_REJECTED
+
     def _next(self, state: AgentState) -> str:
         last = state["messages"][-1]
         if not getattr(last, "tool_calls", None):
@@ -416,6 +454,16 @@ class Agent:
         # rejected by most runtimes — it is truncated from the front, removing
         # the system prompt and the tool schemas, after which the model stops
         # following instructions it can no longer see and nothing reports it.
+        if int(state.get("rejected") or 0) > self.MAX_REJECTED:
+            # The step cap used to end this. It no longer can, because a
+            # rejected call costs no step, so the bound lives here.
+            failed = sorted({c.name for c in self._calls
+                             if c.error in DID_NO_WORK})
+            self.on_event("rejected", "giving up")
+            return {"messages": [AIMessage(content=REJECTED_REPLY.format(
+                count=state.get("rejected"),
+                detail=", ".join(failed) or "a tool call"))]}
+
         if self.context_window:
             budget = measure(messages, self.tools, self.system_prompt,
                              self.context_window)
@@ -467,14 +515,34 @@ class Agent:
         return {"messages": [reply]}
 
     def _call_tools(self, state: AgentState) -> dict:
+        """Run the calls the model asked for.
+
+        A call rejected before it ran costs no step. Six invalid attempts at
+        ``compute_compliance`` once consumed a cap of six, and the turn ended
+        with no answer although the directive and the aircraft had both been
+        read: one wrong argument spent a budget meant for work.
+
+        They are counted instead, and ``MAX_REJECTED`` ends a run that cannot
+        get a call right, because the step cap is no longer doing it.
+        """
         last = state["messages"][-1]
         step = state["steps"]
+        rejected = int(state.get("rejected") or 0)
         produced: list[AnyMessage] = []
 
         for call in last.tool_calls:
-            step += 1
-            produced.append(self._run_one(call, step))
-        return {"messages": produced, "steps": step}
+            message = self._run_one(call, step + 1)
+            produced.append(message)
+            why = _did_no_work(message)
+            if why:
+                rejected += 1
+                self.on_event(
+                    "rejected",
+                    f"{call.get('name', '?')} {why} "
+                    f"({rejected}/{self.MAX_REJECTED}), no step charged")
+            else:
+                step += 1
+        return {"messages": produced, "steps": step, "rejected": rejected}
 
     def _run_one(self, call: dict, step: int) -> ToolMessage:
         name = call.get("name", "")
@@ -640,7 +708,7 @@ class Agent:
         state = self.graph.invoke(
             {"messages": [HumanMessage(content=question)], "steps": 0,
              "stopped_at_cap": False, "over_budget": False,
-             "repairs": 0, "protocol_notes": []},
+             "repairs": 0, "rejected": 0, "protocol_notes": []},
             config={**config, "recursion_limit": self.max_steps * 2 + 10})
 
         messages = list(state["messages"])
@@ -654,10 +722,21 @@ class Agent:
             # handed back as the answer. Silence is not an answer, and an
             # engineer reading a blank reply cannot tell it from a system that
             # is still working.
-            text = EMPTY_REPLY.format(
-                calls=len(self._calls),
-                failed=", ".join(sorted({c.name for c in self._calls
-                                         if not c.ok})) or "none")
+            rejected = [c for c in self._calls if c.error in DID_NO_WORK]
+            if rejected:
+                # The likelier story by far, and the one the old wording hid:
+                # "I did not produce an answer" reads as the model having
+                # nothing to say, when it had plenty and could not spell one
+                # argument. Four rejections then an empty reply is how this
+                # ends, because the model gives up before MAX_REJECTED does.
+                text = REJECTED_REPLY.format(
+                    count=len(rejected),
+                    detail=", ".join(sorted({c.name for c in rejected})))
+            else:
+                text = EMPTY_REPLY.format(
+                    calls=len(self._calls),
+                    failed=", ".join(sorted({c.name for c in self._calls
+                                             if not c.ok})) or "none")
         if stopped:
             # The model still wanted tools when the cap was reached. Say so,
             # rather than returning its empty final message.

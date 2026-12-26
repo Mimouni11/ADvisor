@@ -107,6 +107,39 @@ def _flag(override, raw: str) -> bool:
     return raw.strip().lower() not in ("0", "false", "no", "off", "")
 
 
+# --------------------------------------------------------------------------
+# Asking the same question of the other provider
+# --------------------------------------------------------------------------
+# A local answer costs 40 to 60 seconds and a Gemini one about three, so the
+# provider is switched several times an hour while a change is being checked.
+# Doing it by exporting three variables is a step that gets half-done: with
+# ADVISOR_LLM_PROVIDER changed and ADVISOR_LLM_MODEL left behind, the run asks
+# Gemini for a model it does not have, and the error names neither mistake.
+#
+# These are read only when a caller asks for Gemini explicitly, so they can sit
+# in the environment permanently beside the local settings.
+
+GEMINI_MODEL_ENV = "ADVISOR_GEMINI_MODEL"
+GEMINI_FALLBACK_ENV = "ADVISOR_GEMINI_FALLBACK_MODEL"
+
+
+def gemini_overrides() -> dict:
+    """Settings for Gemini, whatever the environment is set to otherwise.
+
+    The fallback is only set when asked for: a run compared against a local
+    model should be one model answering, not two.
+    """
+    return {
+        "provider": "gemini",
+        "model": _env(GEMINI_MODEL_ENV) or DEFAULT_MODELS["gemini"],
+        # Unset means no fallback, not the configured default: a run made to
+        # compare against a local model should be one model answering, and a
+        # silent switch to a second one puts two models in the same figures.
+        # Name a model in ADVISOR_GEMINI_FALLBACK_MODEL to have one.
+        "fallback_model": os.environ.get(GEMINI_FALLBACK_ENV, "").strip(),
+    }
+
+
 def load_settings(env_file: str | None = ".env", **overrides) -> Settings:
     """Read settings from the environment, with ``.env`` loaded first.
 

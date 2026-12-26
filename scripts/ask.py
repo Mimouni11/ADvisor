@@ -106,6 +106,9 @@ def main() -> int:
     ap.add_argument("--quiet", action="store_true", help="answer only, no trace")
     ap.add_argument("--chat", action="store_true",
                     help="keep a conversation; blank line or 'exit' to stop")
+    ap.add_argument("--gemini", action="store_true",
+                    help="ask Gemini instead, whatever the environment says; "
+                         "model from ADVISOR_GEMINI_MODEL")
     ap.add_argument("--max-steps", type=int, default=None)
     ap.add_argument("--no-rail", action="store_true",
                     help="skip both rails, to see what they cost")
@@ -116,6 +119,12 @@ def main() -> int:
 
     try:
         overrides = {}
+        if args.gemini:
+            # Switching provider by hand means three variables and one of them
+            # gets forgotten; this is the whole switch in one place.
+            from advisor.config.settings import gemini_overrides  # noqa: PLC0415
+
+            overrides.update(gemini_overrides())
         if args.max_steps:
             overrides["max_steps"] = args.max_steps
         if args.no_rail:
