@@ -120,3 +120,84 @@ class TestTheAbsenceClaim:
         """"I could not find X" is an honest answer the prompt asks for. It is
         not the same claim as "no requirement exists"."""
         assert not NO_DIRECTIVE_CLAIM.search(answer)
+
+
+# --------------------------------------------------------------------------
+# What a conversation costs to re-send
+# --------------------------------------------------------------------------
+
+class TestTrimmingEarlierPayloads:
+    """By the third turn most of the prompt was passages the model had already
+    read and already answered from, re-encoded and paid for again. Turns 2 and 3
+    of one chat session took 176.8s and 178.7s — twice a 90s timeout — and came
+    back empty.
+    """
+
+    @staticmethod
+    def _conversation():
+        import json
+
+        from langchain_core.messages import (AIMessage, HumanMessage,
+                                             ToolMessage)
+
+        big = json.dumps({
+            "tool": "search_directives", "ok": True,
+            "data": [{"citation": f"AD 2020-0227R1, Section {n}",
+                      "text": "x" * 1200} for n in range(5)]})
+        return [
+            HumanMessage(content="What does AD 2020-0227R1 require?"),
+            AIMessage(content="", tool_calls=[
+                {"name": "search_directives", "args": {}, "id": "c1"}]),
+            ToolMessage(content=big, tool_call_id="c1",
+                        name="search_directives"),
+            AIMessage(content="It requires the harness modification."),
+            HumanMessage(content="And by when?"),
+            AIMessage(content="", tool_calls=[
+                {"name": "search_directives", "args": {}, "id": "c2"}]),
+            ToolMessage(content=big, tool_call_id="c2",
+                        name="search_directives"),
+        ]
+
+    def _trim(self, messages):
+        from advisor.agent.loop import Agent
+
+        agent = Agent.__new__(Agent)
+        return agent._for_the_model(messages)
+
+    def test_this_turns_result_is_sent_whole(self):
+        """The model has not read it yet. Trimming it would answer the question
+        with nothing."""
+        messages = self._conversation()
+        trimmed = self._trim(messages)
+        assert trimmed[-1].content == messages[-1].content
+        assert len(trimmed[-1].content) > 5000
+
+    def test_an_earlier_turns_result_keeps_its_sources_and_drops_its_passages(
+            self):
+        trimmed = self._trim(self._conversation())
+        earlier = trimmed[2]
+        assert "AD 2020-0227R1, Section 0" in earlier.content
+        assert "xxxx" not in earlier.content
+        assert len(earlier.content) < 400
+
+    def test_the_tool_message_is_kept_so_no_call_is_left_unanswered(self):
+        """A ToolMessage answers a tool call by id. Dropping it leaves the call
+        dangling and some providers reject the conversation outright."""
+        messages = self._conversation()
+        trimmed = self._trim(messages)
+        assert len(trimmed) == len(messages)
+        assert trimmed[2].tool_call_id == "c1"
+        assert trimmed[2].name == "search_directives"
+
+    def test_a_single_turn_conversation_is_untouched(self):
+        messages = self._conversation()[:3]
+        trimmed = self._trim(messages)
+        assert [m.content for m in trimmed] == [m.content for m in messages]
+
+    def test_trimming_cuts_the_conversation_down(self):
+        messages = self._conversation()
+        before = sum(len(str(m.content)) for m in messages)
+        after = sum(len(str(m.content)) for m in self._trim(messages))
+        # One of two payloads survives whole, so about half is the most a
+        # two-turn conversation can save. The saving grows with the turns.
+        assert after < before * 0.55

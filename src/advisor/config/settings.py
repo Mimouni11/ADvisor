@@ -52,7 +52,13 @@ DEFAULT_FALLBACK = {
 
 # Ollama's own default is 2048, which cannot hold four tool schemas, a system
 # prompt and five retrieved chunks at once. Set explicitly per request.
-DEFAULT_OLLAMA_NUM_CTX = 8_192
+#: Sized when nothing kept a conversation. A chat turn re-sends every earlier
+#: question, answer and tool result, so the window a single question never came
+#: near is reached by the third turn. Raised with the payload trimming in
+#: ``Agent._for_the_model``, not instead of it: on a card with 3.2 GiB free the
+#: KV cache competes with the weights, and a bigger window bought by pushing
+#: layers onto the CPU is slower, not roomier.
+DEFAULT_OLLAMA_NUM_CTX = 16_384
 
 #: Ollama's default cap on generated tokens is small, and a reasoning model
 #: spends its first tokens thinking. nemotron-3-nano ended two answers in

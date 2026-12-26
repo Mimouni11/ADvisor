@@ -356,9 +356,59 @@ class Agent:
             return END
         return "model"
 
+    #: What an earlier turn's tool result is reduced to. The sources stay,
+    #: because the model needs to know what has already been looked up; the
+    #: passages go, because it has already read them and written an answer from
+    #: them.
+    EARLIER_RESULT = ('{{"tool": "{tool}", "from_an_earlier_turn": true, '
+                      '"sources": {sources}, "note": "Passages omitted. Search '
+                      'again if you need the text."}}')
+
+    def _for_the_model(self, messages: list) -> list:
+        """The conversation as it is sent, with old tool payloads trimmed.
+
+        Every turn re-sends every earlier turn in full, and a
+        ``search_directives`` result is five passages. By the third turn of a
+        conversation most of the prompt is passages the model has already read
+        and already answered from, each one re-encoded at about one token per
+        four characters and paid for again in prompt evaluation.
+
+        **This turn's results are untouched.** Only results from before the
+        last question are reduced, and they keep their sources, so the model can
+        still see what has been looked up and ask again if it needs the text.
+
+        The messages in the checkpointer are not altered. The conversation
+        keeps its evidence — ``_thread_citations`` and ``_thread_tools`` read it
+        — and only what goes to the provider is lighter.
+        """
+        last_question = max(
+            (i for i, m in enumerate(messages) if isinstance(m, HumanMessage)),
+            default=-1)
+
+        trimmed = []
+        for index, message in enumerate(messages):
+            if index > last_question or not isinstance(message, ToolMessage):
+                trimmed.append(message)
+                continue
+            try:
+                payload = json.loads(_text_of(message) or "{}")
+            except (ValueError, TypeError):
+                trimmed.append(message)
+                continue
+            sources = _citations_of(payload) if isinstance(payload, dict) else []
+            # A ToolMessage answers a tool call by id, and removing it would
+            # leave a call unanswered. The message stays; its content shrinks.
+            trimmed.append(ToolMessage(
+                content=self.EARLIER_RESULT.format(
+                    tool=getattr(message, "name", "") or "unknown",
+                    sources=json.dumps(sources[:8], ensure_ascii=False)),
+                tool_call_id=getattr(message, "tool_call_id", "") or "",
+                name=getattr(message, "name", "") or "unknown"))
+        return trimmed
+
     def _call_model(self, state: AgentState) -> dict:
         self.on_event("model", f"thinking (step {state['steps']})")
-        messages = list(state["messages"])
+        messages = self._for_the_model(list(state["messages"]))
         if self.system_prompt and not isinstance(messages[0], SystemMessage):
             messages = [SystemMessage(content=self.system_prompt), *messages]
 
