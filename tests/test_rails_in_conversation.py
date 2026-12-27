@@ -10,9 +10,7 @@ from __future__ import annotations
 import pytest
 
 from advisor.rails.input_rail import subject_of
-from advisor.rails.output_rail import (NO_DIRECTIVE_CLAIM,
-                                       claims_about_a_named_aircraft)
-
+from advisor.rails.output_rail import NO_DIRECTIVE_CLAIM, claims_about_a_named_aircraft
 
 # --------------------------------------------------------------------------
 # What is carried from an earlier turn
@@ -137,8 +135,7 @@ class TestTrimmingEarlierPayloads:
     def _conversation():
         import json
 
-        from langchain_core.messages import (AIMessage, HumanMessage,
-                                             ToolMessage)
+        from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
         big = json.dumps({
             "tool": "search_directives", "ok": True,
@@ -297,3 +294,128 @@ class TestTheBasisOfACalculation:
                 _Call("search_directives", evidence=[{"text": self.ANCHORED}]),
                 _Call("compute_compliance", {"count_from": "first_flight"}),
             ]))
+
+
+# --------------------------------------------------------------------------
+# A group the aircraft's own record contradicts
+# --------------------------------------------------------------------------
+
+class TestTheGroupAnAircraftIsIn:
+    """Both models placed TS-IMC in Group 2 of AD 2025-0173. It is Group 4, and
+    its registry record says so: mods_embodied [], sbs_embodied [].
+
+    A probe found the mechanism and it is not a capability limit. With the
+    condition rewritten to come *before* the type, nemotron-3-nano answered
+    Group 4 correctly through every stage of the agent's path, the long prompt
+    and four bound tools included. It failed only on the real passage, where
+    the type comes first and the condition last, and quoted it as far as
+    "all MSN".
+    """
+
+    #: The real Definitions section, from the indexed corpus.
+    DEFS = (
+        "Groups: Group 1 aeroplanes are: ATR 42-400 and ATR 42-500 aeroplanes, "
+        "all MSN on which ATR modification (mod) 04273 has been embodied in "
+        "production, or ATR Service Bulletin (SB) ATR42-26-0020 has been "
+        "embodied in service.\n"
+        "Group 2 aeroplanes are: ATR 72-212 and ATR 72-212A aeroplanes, all MSN "
+        "on which ATR mod 04511 has been embodied in production, or ATR SB "
+        "ATR72-26-1012, or SB ATR72-26-1023, or SB ATR72-26-1029 has been "
+        "embodied in service.\n"
+        "Group 3 aeroplanes are: ATR 72-212 and ATR 72-212A aeroplanes, all MSN "
+        "on which ATR mod 07378 has been embodied in production.\n"
+        "Group 4 aeroplanes are aeroplanes which are not Group 1, Group 2 nor "
+        "Group 3 aeroplanes."
+    )
+
+    def _run(self, text, mods=(), sbs=(), registry=True, defs=None):
+        import json
+
+        calls = [_Call("search_directives",
+                       evidence=[{"text": defs if defs is not None
+                                  else self.DEFS}])]
+        if registry:
+            calls.append(_Call("get_aircraft", evidence=[{"text": json.dumps(
+                {"tail_number": "TS-IMC", "model": "ATR 72-212A", "msn": 1200,
+                 "mods_embodied": list(mods),
+                 "sbs_embodied": list(sbs)})}]))
+        return _Answer(text=text, tool_calls=calls)
+
+    def test_a_group_the_record_contradicts_is_flagged(self):
+        from advisor.rails.output_rail import group_contradicted
+
+        assert group_contradicted(
+            self._run("TS-IMC is in Group 2 for AD 2025-0173."))
+
+    def test_the_correct_group_is_not_flagged(self):
+        """Group 4 is defined by exclusion and names no condition, so there is
+        nothing to contradict."""
+        from advisor.rails.output_rail import group_contradicted
+
+        assert not group_contradicted(
+            self._run("TS-IMC is in Group 4 for AD 2025-0173."))
+
+    def test_an_aircraft_that_carries_the_mod_is_not_flagged(self):
+        from advisor.rails.output_rail import group_contradicted
+
+        assert not group_contradicted(
+            self._run("TS-IMC is in Group 2.", mods=["04511"]))
+
+    def test_a_mod_matches_across_a_leading_zero(self):
+        """The AD writes mod 04511; a registry may write 4511."""
+        from advisor.rails.output_rail import group_contradicted
+
+        assert not group_contradicted(
+            self._run("TS-IMC is in Group 2.", mods=["4511"]))
+
+    def test_a_service_bulletin_satisfies_the_group_too(self):
+        """Group 2 is mod 04511 *or* any of three SBs."""
+        from advisor.rails.output_rail import group_contradicted
+
+        assert not group_contradicted(
+            self._run("TS-IMC is in Group 2.", sbs=["ATR72-26-1023"]))
+
+    def test_another_group_s_mod_does_not_satisfy_this_one(self):
+        """mod 07378 makes an aircraft Group 3, not Group 2."""
+        from advisor.rails.output_rail import group_contradicted
+
+        assert group_contradicted(
+            self._run("TS-IMC is in Group 2.", mods=["07378"]))
+
+    def test_quoting_the_directive_s_own_groups_is_not_a_claim(self):
+        """"Required action (1) applies to Group 1, Group 2 and Group 3
+        aeroplanes" is the directive, quoted correctly. A warning on that is
+        the mistake this work exists to stop making."""
+        from advisor.rails.output_rail import group_contradicted
+
+        assert not group_contradicted(self._run(
+            "Required action (1) applies to Group 1, Group 2 and Group 3 "
+            "aeroplanes."))
+
+    def test_a_group_defined_without_a_condition_is_not_checked(self):
+        """192 of 277 group definitions in this corpus name no mod or SB:
+        groups by type, by MSN range, by something this cannot check. Silence
+        is the honest answer, not a guess."""
+        from advisor.rails.output_rail import group_contradicted
+
+        assert not group_contradicted(self._run(
+            "TS-IMC is in Group 2.",
+            defs="Group 2 aeroplanes are: ATR 72-212A aeroplanes, MSN 1100 to "
+                 "1300 inclusive."))
+
+    def test_without_a_registry_call_this_check_stays_quiet(self):
+        """There is nothing to contradict, and aircraft_claim_without_registry
+        already covers a group asserted with no lookup at all."""
+        from advisor.rails.output_rail import group_contradicted
+
+        assert not group_contradicted(
+            self._run("TS-IMC is in Group 2.", registry=False))
+
+    def test_the_warning_says_what_to_check(self):
+        from advisor.rails.output_rail import check
+
+        verdict = check(self._run("TS-IMC is in Group 2 for AD 2025-0173. "
+                                  "(AD 2025-0173, Definitions)"))
+        assert "group_claim_contradicted" in verdict.violations
+        assert any("registry record lists none of them" in w
+                   for w in verdict.warnings)
