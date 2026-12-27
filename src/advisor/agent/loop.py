@@ -93,6 +93,13 @@ class AgentAnswer:
     rail_intent: str = ""
     rail_seconds: float = 0.0
     output_violations: list = field(default_factory=list)
+    #: The warnings in full, as data. ``text`` carries them too, prepended by
+    #: ``output_rail.annotate``, because a terminal has nowhere else to put
+    #: them. Anything with somewhere else — a page that can colour them and set
+    #: them above the answer — needs them apart from the prose, and recovering
+    #: them by parsing "!! " back out of the text would be guessing at a format
+    #: this file controls.
+    rail_warnings: list = field(default_factory=list)
     # Which model actually answered. The configured one may have been
     # refused and the fallback used instead, and an answer from a different
     # model than the one named is a fact the trace has to carry.
@@ -771,6 +778,7 @@ class Agent:
             if verdict.flagged:
                 self.on_event("output_rail", ", ".join(verdict.violations))
                 answer.output_violations = list(verdict.violations)
+                answer.rail_warnings = list(verdict.warnings)
                 answer.text = output_rail.annotate(answer.text, verdict)
         return answer
 

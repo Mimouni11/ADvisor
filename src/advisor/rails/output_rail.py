@@ -209,6 +209,144 @@ def basis_unsupported(answer) -> bool:
 
 
 # --------------------------------------------------------------------------
+# A group the aircraft's own record contradicts
+# --------------------------------------------------------------------------
+# Both models placed TS-IMC in Group 2 of AD 2025-0173. It is Group 4, and its
+# registry record says so: ``mods_embodied: []``, ``sbs_embodied: []``.
+#
+# A probe found the mechanism, and it is not a capability limit. Asked the same
+# question with the group definitions rewritten so the condition came *before*
+# the type, nemotron-3-nano answered Group 4 correctly through every stage of
+# the agent's path, long prompt and bound tools included. It failed only on the
+# real retrieved passage, which reads
+#
+#     Group 2 aeroplanes are: ATR 72-212 and ATR 72-212A aeroplanes, all MSN on
+#     which ATR mod 04511 has been embodied in production, or ATR SB
+#     ATR72-26-1012, or SB ATR72-26-1023, or SB ATR72-26-1029 ...
+#
+# and quoted it as far as "all MSN". **The type comes first and the restricting
+# condition comes last**, so stopping mid-sentence turns "these types with this
+# mod" into "these types". The Applicability section compounds it by saying
+# "ATR 72-212 and ATR 72-212A aeroplanes, all MSN" with no condition at all,
+# legitimately: the answer cited both fragments side by side.
+#
+# No prompt instructs a model into reading the tail of a sentence. What is
+# checkable is the condition: 85 of 277 group definitions in this corpus name a
+# mod or an SB, the registry says which the aircraft carries, and a claim of a
+# conditional group whose condition appears nowhere in that record is
+# contradicted by the run's own evidence.
+
+GROUP_DEFINITION = re.compile(r"Group\s+(\d)\s+aeroplanes?\s+are\b", re.I)
+
+#: A mod or SB named in a definition. Mods are digits, service bulletins carry
+#: the type in them (ATR72-26-1012, A320-57-1186).
+NAMED_MOD = re.compile(r"\bmod(?:ification)?s?\s*(\d{4,6})\b", re.I)
+NAMED_SB = re.compile(r"\bSB\s+([A-Z]{1,5}\d{2,4}-\d{2}-\d{3,4})", re.I)
+
+#: The registry's own two fields, as json.dumps writes them. The real data
+#: holds objects, not bare strings:
+#:
+#:     "mods_embodied": [{"mod_number": "10052", "embodied_in_production": ...
+#:
+#: so the number has to be read from its key. Reading the list wholesale gave
+#: {MOD_NUMBER:10052}, which matches no directive's "mod 10052" and would have
+#: put a contradiction warning on an aircraft that genuinely carries the mod —
+#: a warning on a correct answer, which is the worst thing this rail can do.
+#: TS-IMC only passed because its list is empty.
+EMBODIED_KEY = re.compile(
+    r'"(?:mod_number|sb_reference)"\s*:\s*"?([A-Za-z0-9][\w.-]*)"?', re.I)
+
+#: The simpler shape, in case a registry ever writes plain strings.
+EMBODIED_LIST = re.compile(
+    r'"(?:mods|sbs)_embodied"\s*:\s*\[\s*("(?:[^"]+"\s*,?\s*)+)\]', re.I)
+
+WARNING_GROUP_CONTRADICTED = (
+    "CONTRADICTED BY THE RECORD: this answer places the aircraft in a group "
+    "the directive defines by a modification or service bulletin, and the "
+    "aircraft's registry record lists none of them. Group definitions put the "
+    "aircraft type first and the condition last, so a group read from the "
+    "first half of the sentence is wrong. Check the group before acting."
+)
+
+
+def _normalise(value: str) -> str:
+    """A mod or SB as it compares: upper case, no leading zeros, no spaces."""
+    value = re.sub(r"[\s\"\']", "", (value or "")).upper().lstrip("0")
+    return value
+
+
+def claimed_group(text: str) -> str:
+    """The group this answer puts a named aircraft in, if it does.
+
+    Sentence by sentence, as ``claims_about_a_named_aircraft`` does: an answer
+    legitimately quotes a directive's groups in one sentence and names an
+    aircraft in another, and flagging that would put a warning on a correct
+    answer.
+    """
+    # The tail numbers that matter here are written by the model, and a local
+    # model writes TS-IMC with U+2011. See ascii_dashes: every check that reads
+    # the model's own prose has to normalise first, or it silently never fires.
+    for sentence in SENTENCE.split(ascii_dashes(text or "")):
+        if not TAIL_NUMBER.search(sentence):
+            continue
+        found = re.search(r"\bgroup\s*(\d)\b", sentence, re.I)
+        if found:
+            return found.group(1)
+    return ""
+
+
+def group_conditions(evidence: str, group: str) -> set[str]:
+    """The mods and SBs the retrieved definition of one group names."""
+    if not group:
+        return set()
+    conditions: set[str] = set()
+    for match in GROUP_DEFINITION.finditer(evidence or ""):
+        if match.group(1) != group:
+            continue
+        # To the next group's definition, or 400 characters, whichever first:
+        # the definitions run one after another in a single passage.
+        following = GROUP_DEFINITION.search(evidence, match.end())
+        span = evidence[match.end():following.start() if following
+                        else match.end() + 400]
+        conditions |= {_normalise(m) for m in NAMED_MOD.findall(span)}
+        conditions |= {_normalise(m) for m in NAMED_SB.findall(span)}
+    return {c for c in conditions if c}
+
+
+def registry_conditions(evidence: str) -> set[str]:
+    """Every mod and service bulletin the aircraft's record says it carries.
+
+    Both shapes are read: the objects the fleet registry actually stores, and
+    bare strings, in case a registry ever writes them that way.
+    """
+    evidence = evidence or ""
+    found = {_normalise(m) for m in EMBODIED_KEY.findall(evidence)}
+    for listed in EMBODIED_LIST.findall(evidence):
+        found |= {_normalise(part) for part in listed.split(",")}
+    return {c for c in found if c}
+
+
+def group_contradicted(answer) -> bool:
+    """A conditional group whose condition the registry does not list."""
+    group = claimed_group(getattr(answer, "text", "") or "")
+    if not group:
+        return False
+    tools = {getattr(c, "name", "") for c in
+             (getattr(answer, "tool_calls", ()) or ())}
+    # Without a registry call there is nothing to contradict, and
+    # aircraft_claim_without_registry already has that case.
+    if "get_aircraft" not in tools:
+        return False
+    evidence = _evidence_text(answer)
+    required = group_conditions(evidence, group)
+    if not required:
+        # 192 of 277 definitions name no mod or SB: groups by type, by MSN
+        # range, by something this cannot check. Silence is the honest answer.
+        return False
+    return not (required & registry_conditions(evidence))
+
+
+# --------------------------------------------------------------------------
 # Two claims a run has to have earned
 # --------------------------------------------------------------------------
 # Both of these were made, confidently and wrongly, in the multi-turn scenarios,
@@ -237,7 +375,7 @@ def claims_about_a_named_aircraft(text: str) -> bool:
     Read sentence by sentence, because an answer legitimately quotes a
     directive's groups in one sentence and names an aircraft in another.
     """
-    for sentence in SENTENCE.split(text or ""):
+    for sentence in SENTENCE.split(ascii_dashes(text or "")):
         if not TAIL_NUMBER.search(sentence):
             continue
         if GROUP_CLAIM.search(sentence) or MSN_CLAIM.search(sentence):
@@ -450,6 +588,11 @@ def check(answer, earlier_citations=(), earlier_tools=()) -> OutputDecision:
             and "search_directives" not in set(earlier_tools or ()):
         decision.violations.append("absence_without_search")
         decision.warnings.append(WARNING_ABSENCE_WITHOUT_SEARCH)
+
+    # A group the aircraft's own record contradicts.
+    if group_contradicted(answer):
+        decision.violations.append("group_claim_contradicted")
+        decision.warnings.append(WARNING_GROUP_CONTRADICTED)
 
     # A calculation anchored to something the directive never said.
     if basis_unsupported(answer):

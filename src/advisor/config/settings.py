@@ -123,12 +123,22 @@ GEMINI_MODEL_ENV = "ADVISOR_GEMINI_MODEL"
 GEMINI_FALLBACK_ENV = "ADVISOR_GEMINI_FALLBACK_MODEL"
 
 
-def gemini_overrides() -> dict:
+def gemini_overrides(env_file: str | None = ".env") -> dict:
     """Settings for Gemini, whatever the environment is set to otherwise.
 
     The fallback is only set when asked for: a run compared against a local
     model should be one model answering, not two.
+
+    ``.env`` is loaded here as well as in ``load_settings``, because this runs
+    *before* it: callers read these overrides and pass them in. Without it both
+    variables were invisible whenever they were set in the file rather than
+    exported in the shell, so ``--gemini`` silently ignored a configured model
+    and ran with no fallback at all — which is how its first use timed out on
+    the free tier. Loading twice is harmless; dotenv never overwrites a value
+    already in the environment.
     """
+    if env_file:
+        _load_env_file(env_file)
     return {
         "provider": "gemini",
         "model": _env(GEMINI_MODEL_ENV) or DEFAULT_MODELS["gemini"],

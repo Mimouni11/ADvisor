@@ -36,6 +36,7 @@ dependencies = [
 # Installed separately: nemoguardrails pins a lot and slows resolution.
 rails = ["nemoguardrails>=0.11"]
 
+
 # Enable once src/advisor/cli.py exists:
 # [project.scripts]
 # advisor = "advisor.cli:main"
@@ -46,6 +47,10 @@ rails = ["nemoguardrails>=0.11"]
 package = false
 
 [dependency-groups]
+# The browser interface. Kept out of the default install because nothing else
+# needs it and it pulls in a web stack; the suite tests the presenter, which
+# does not import gradio.
+ui = ["gradio>=5.0"]
 dev = [
     "pytest>=8.2",
     "pytest-cov>=5.0",
