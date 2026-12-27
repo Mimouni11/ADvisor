@@ -20,5 +20,5 @@ actual airworthiness decisions.
 ## Setup
 
 ```bash
-uv sync --group dev
+uv sync --group dev          # add --group ui for the browser interface
 ```
