@@ -104,12 +104,8 @@ def split_key(key: str) -> tuple[str, str]:
     return provider, model
 
 
-def local_models() -> list[str]:
-    """What Ollama has pulled, or nothing if it is not running.
-
-    Asked rather than hardcoded: a list naming a model that was never pulled
-    offers a choice that fails at the first question.
-    """
+def pulled_models() -> list[str]:
+    """What Ollama has pulled, or nothing if it is not running."""
     try:
         import ollama  # noqa: PLC0415
 
@@ -118,6 +114,36 @@ def local_models() -> list[str]:
         return sorted(n for n in found if n)
     except Exception:                                   # noqa: BLE001
         return []
+
+
+def local_models() -> list[str]:
+    """The local models to offer, whether or not Ollama is up right now.
+
+    Asking Ollama is the better list: it names what is actually pulled, so no
+    choice fails at the first question. But it is only available while the
+    server is, and a picker that silently loses half its options when the
+    server is asleep is worse than one that offers them and reports plainly
+    that Ollama is not running. The configured model is therefore always
+    offered, and anything else Ollama reports is added to it.
+    """
+    configured = _env_model()
+    pulled = pulled_models()
+    return [*([configured] if configured and configured not in pulled else []),
+            *pulled]
+
+
+def _env_model() -> str:
+    """The local model this machine is configured for, from ``.env``.
+
+    Read through load_settings rather than os.environ, because .env is only in
+    the environment once something has loaded it — the mistake that made
+    --gemini ignore both of its own variables.
+    """
+    try:
+        settings = load_settings()
+    except ConfigError:
+        return ""
+    return settings.model if settings.provider == "ollama" else ""
 
 
 def available_models() -> list[tuple[str, str]]:
@@ -136,8 +162,13 @@ def available_models() -> list[tuple[str, str]]:
         if model and model not in seen:
             seen.add(model)
             choices.append((model, model_key("gemini", model)))
+    running = bool(pulled_models())
     for model in local_models():
-        choices.append((f"{model}  (local)", model_key("ollama", model)))
+        if model in seen:
+            continue
+        seen.add(model)
+        suffix = "(local)" if running else "(local, Ollama not running)"
+        choices.append((f"{model}  {suffix}", model_key("ollama", model)))
     return choices
 
 

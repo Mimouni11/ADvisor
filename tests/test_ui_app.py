@@ -148,16 +148,62 @@ class TestChoosingAModel:
         assert split_key(model_key("gemini", "gemini-3.8-flash")) \
             == ("gemini", "gemini-3.8-flash")
 
-    def test_the_local_list_is_empty_rather_than_failing(self, monkeypatch):
-        """Ollama not running is the normal case on a machine that only uses
-        Gemini, and it must not take the page down with it."""
+    def test_asking_ollama_fails_quietly(self, monkeypatch):
+        """Ollama not running must not take the page down with it."""
         import advisor.ui.app as app
 
-        def refuse():
-            raise ConnectionError("ollama is not running")
+        monkeypatch.setattr("ollama.list", self._refuse)
+        assert app.pulled_models() == []
 
-        monkeypatch.setattr("ollama.list", refuse)
-        assert app.local_models() == []
+    @staticmethod
+    def _refuse(*args, **kwargs):
+        raise ConnectionError("Failed to connect to Ollama.")
+
+    def test_the_local_model_is_offered_while_ollama_is_down(self, monkeypatch):
+        """The failure that made this look like a Gemini-only picker: the local
+        models were there and vanished when the server stopped between one
+        check and the next. An option that disappears when the server is asleep
+        is worse than one that is offered and says plainly why it will not run
+        yet."""
+        import advisor.ui.app as app
+
+        monkeypatch.setattr("ollama.list", self._refuse)
+        monkeypatch.setattr(app, "_env_model", lambda: "nemotron-3-nano:4b")
+
+        labels = [label for label, _ in app.available_models()]
+        assert any("nemotron-3-nano:4b" in label for label in labels)
+
+    def test_a_model_offered_while_ollama_is_down_says_so(self, monkeypatch):
+        """Offering it silently would move the confusion from the picker to the
+        first question, which is worse: there it arrives as a failed answer."""
+        import advisor.ui.app as app
+
+        monkeypatch.setattr("ollama.list", self._refuse)
+        monkeypatch.setattr(app, "_env_model", lambda: "nemotron-3-nano:4b")
+
+        local = [label for label, key in app.available_models()
+                 if app.split_key(key)[0] == "ollama"]
+        assert local
+        assert all("Ollama not running" in label for label in local)
+
+    def test_both_providers_are_offered(self, monkeypatch):
+        """The point of the picker: either Gemini model, and the local one."""
+        import advisor.ui.app as app
+
+        monkeypatch.setattr(app, "_env_model", lambda: "nemotron-3-nano:4b")
+        providers = {app.split_key(key)[0]
+                     for _, key in app.available_models()}
+        assert providers == {"gemini", "ollama"}
+
+    def test_a_model_is_not_offered_twice(self, monkeypatch):
+        """The configured model is usually also one Ollama reports."""
+        import advisor.ui.app as app
+
+        monkeypatch.setattr(app, "pulled_models",
+                            lambda: ["nemotron-3-nano:4b", "mistral:latest"])
+        monkeypatch.setattr(app, "_env_model", lambda: "nemotron-3-nano:4b")
+        keys = [key for _, key in app.available_models()]
+        assert len(keys) == len(set(keys))
 
     def test_the_default_is_a_model_that_is_offered(self):
         from advisor.ui.app import available_models, default_model
