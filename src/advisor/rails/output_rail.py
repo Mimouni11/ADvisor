@@ -243,9 +243,22 @@ GROUP_DEFINITION = re.compile(r"Group\s+(\d)\s+aeroplanes?\s+are\b", re.I)
 NAMED_MOD = re.compile(r"\bmod(?:ification)?s?\s*(\d{4,6})\b", re.I)
 NAMED_SB = re.compile(r"\bSB\s+([A-Z]{1,5}\d{2,4}-\d{2}-\d{3,4})", re.I)
 
-#: The registry's own two fields, as json.dumps writes them.
-EMBODIED = re.compile(
-    r'"(?:mods|sbs)_embodied"\s*:\s*\[([^\]]*)\]', re.I)
+#: The registry's own two fields, as json.dumps writes them. The real data
+#: holds objects, not bare strings:
+#:
+#:     "mods_embodied": [{"mod_number": "10052", "embodied_in_production": ...
+#:
+#: so the number has to be read from its key. Reading the list wholesale gave
+#: {MOD_NUMBER:10052}, which matches no directive's "mod 10052" and would have
+#: put a contradiction warning on an aircraft that genuinely carries the mod —
+#: a warning on a correct answer, which is the worst thing this rail can do.
+#: TS-IMC only passed because its list is empty.
+EMBODIED_KEY = re.compile(
+    r'"(?:mod_number|sb_reference)"\s*:\s*"?([A-Za-z0-9][\w.-]*)"?', re.I)
+
+#: The simpler shape, in case a registry ever writes plain strings.
+EMBODIED_LIST = re.compile(
+    r'"(?:mods|sbs)_embodied"\s*:\s*\[\s*("(?:[^"]+"\s*,?\s*)+)\]', re.I)
 
 WARNING_GROUP_CONTRADICTED = (
     "CONTRADICTED BY THE RECORD: this answer places the aircraft in a group "
@@ -270,7 +283,10 @@ def claimed_group(text: str) -> str:
     aircraft in another, and flagging that would put a warning on a correct
     answer.
     """
-    for sentence in SENTENCE.split(text or ""):
+    # The tail numbers that matter here are written by the model, and a local
+    # model writes TS-IMC with U+2011. See ascii_dashes: every check that reads
+    # the model's own prose has to normalise first, or it silently never fires.
+    for sentence in SENTENCE.split(ascii_dashes(text or "")):
         if not TAIL_NUMBER.search(sentence):
             continue
         found = re.search(r"\bgroup\s*(\d)\b", sentence, re.I)
@@ -298,9 +314,14 @@ def group_conditions(evidence: str, group: str) -> set[str]:
 
 
 def registry_conditions(evidence: str) -> set[str]:
-    """What the aircraft's record says it carries."""
-    found: set[str] = set()
-    for listed in EMBODIED.findall(evidence or ""):
+    """Every mod and service bulletin the aircraft's record says it carries.
+
+    Both shapes are read: the objects the fleet registry actually stores, and
+    bare strings, in case a registry ever writes them that way.
+    """
+    evidence = evidence or ""
+    found = {_normalise(m) for m in EMBODIED_KEY.findall(evidence)}
+    for listed in EMBODIED_LIST.findall(evidence):
         found |= {_normalise(part) for part in listed.split(",")}
     return {c for c in found if c}
 
@@ -354,7 +375,7 @@ def claims_about_a_named_aircraft(text: str) -> bool:
     Read sentence by sentence, because an answer legitimately quotes a
     directive's groups in one sentence and names an aircraft in another.
     """
-    for sentence in SENTENCE.split(text or ""):
+    for sentence in SENTENCE.split(ascii_dashes(text or "")):
         if not TAIL_NUMBER.search(sentence):
             continue
         if GROUP_CLAIM.search(sentence) or MSN_CLAIM.search(sentence):

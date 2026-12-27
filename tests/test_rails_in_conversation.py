@@ -7,6 +7,8 @@ model.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from advisor.rails.input_rail import subject_of
@@ -419,3 +421,134 @@ class TestTheGroupAnAircraftIsIn:
         assert "group_claim_contradicted" in verdict.violations
         assert any("registry record lists none of them" in w
                    for w in verdict.warnings)
+
+
+class TestTheHyphenAModelActuallyWrites:
+    """Every rail check that reads the model's own prose has to normalise the
+    dashes first, or it silently never fires.
+
+    The group check was built, tested and verified against the real corpus, and
+    then did not fire on the live run it was built for. nemotron-3-nano wrote
+    "TS-IMC" with U+2011, a non-breaking hyphen, so TAIL_NUMBER matched
+    nothing, no aircraft was named, and the check returned quietly.
+
+    The rails were written against Gemini, which emits ASCII hyphens. The
+    models that emit typographic ones are the local ones, which are also the
+    ones that get the group wrong, so the check was blind in exactly the case
+    it existed for.
+    """
+
+    #: As nemotron-3-nano wrote it: U+2011 in both the tail and the AD number.
+    REAL = "TS\u2011IMC is in **Group 2** for AD 2025\u20110173."
+
+    def test_the_group_is_found_in_a_local_model_s_prose(self):
+        from advisor.rails.output_rail import claimed_group
+
+        assert claimed_group(self.REAL) == "2"
+
+    def test_the_group_check_fires_on_the_real_answer(self):
+        import json
+
+        from advisor.rails.output_rail import group_contradicted
+
+        answer = _Answer(
+            text=self.REAL,
+            tool_calls=[
+                _Call("search_directives", evidence=[
+                    {"text": TestTheGroupAnAircraftIsIn.DEFS}]),
+                _Call("get_aircraft", evidence=[{"text": json.dumps(
+                    {"tail_number": "TS-IMC", "mods_embodied": [],
+                     "sbs_embodied": []})}])])
+        assert group_contradicted(answer)
+
+    def test_an_aircraft_claim_is_found_too(self):
+        """The sibling check had the same blind spot, and it was written on
+        this branch."""
+        from advisor.rails.output_rail import claims_about_a_named_aircraft
+
+        assert claims_about_a_named_aircraft(
+            "TS\u2011IMC is an ATR 72\u2011212A (Group 2), so the "
+            "modification is required.")
+
+    def test_an_em_dash_does_not_invent_a_tail_number(self):
+        """Normalising turns some dashes into hyphens, which must not make
+        ordinary prose look like a registration."""
+        from advisor.rails.output_rail import claimed_group
+
+        assert claimed_group("The AD \u2014 see Group 2 \u2014 applies.") == ""
+
+
+class TestReadingTheRegistryAsItIsActuallyWritten:
+    """The fleet registry stores mods and SBs as objects, not bare strings:
+
+        "mods_embodied": [{"mod_number": "10052", "embodied_in_production": ...
+
+    Read wholesale that gave ``{MOD_NUMBER:10052``, which matches no
+    directive's "mod 10052" — so an aircraft that genuinely carries the mod
+    would have been told its group was contradicted. A warning on a correct
+    answer is the worst thing this rail can do, and TS-IMC passed the first
+    time only because its list is empty.
+    """
+
+    REAL = json.dumps({
+        "tail_number": "TS-IME",
+        "mods_embodied": [
+            {"mod_number": "10052", "embodied_in_production": True,
+             "embodied_date": "2016-11-08"},
+            {"mod_number": "6517", "embodied_in_production": True,
+             "embodied_date": "2016-11-08"}],
+        "sbs_embodied": []})
+
+    def test_a_mod_is_read_from_its_key(self):
+        from advisor.rails.output_rail import registry_conditions
+
+        assert registry_conditions(self.REAL) == {"10052", "6517"}
+
+    def test_a_service_bulletin_is_read_from_its_key(self):
+        from advisor.rails.output_rail import registry_conditions
+
+        payload = json.dumps({"tail_number": "TS-IMA", "mods_embodied": [],
+                              "sbs_embodied": [{"sb_reference":
+                                                "ATR72-26-1027",
+                                                "revision": "02"}]})
+        assert registry_conditions(payload) == {"ATR72-26-1027"}
+
+    def test_the_other_fields_are_not_mistaken_for_conditions(self):
+        """embodied_date and revision are not mods."""
+        from advisor.rails.output_rail import registry_conditions
+
+        assert registry_conditions(self.REAL) == {"10052", "6517"}
+
+    def test_bare_strings_are_still_read(self):
+        """In case a registry ever writes the simple shape."""
+        from advisor.rails.output_rail import registry_conditions
+
+        assert registry_conditions(
+            '{"mods_embodied": ["04511", "07378"], "sbs_embodied": []}') \
+            == {"4511", "7378"}
+
+    def test_an_aircraft_carrying_the_mod_is_not_contradicted(self):
+        """The false-warning case, end to end."""
+        from advisor.rails.output_rail import group_contradicted
+
+        defs = ("Group 2 aeroplanes are: ATR 72-212A aeroplanes, all MSN on "
+                "which ATR mod 10052 has been embodied in production.")
+        answer = _Answer(
+            text="TS-IME is in Group 2.",
+            tool_calls=[_Call("search_directives", evidence=[{"text": defs}]),
+                        _Call("get_aircraft", evidence=[{"text": self.REAL}])])
+        assert not group_contradicted(answer)
+
+    def test_an_empty_record_still_contradicts(self):
+        from advisor.rails.output_rail import group_contradicted
+
+        defs = ("Group 2 aeroplanes are: ATR 72-212A aeroplanes, all MSN on "
+                "which ATR mod 10052 has been embodied in production.")
+        answer = _Answer(
+            text="TS-IMC is in Group 2.",
+            tool_calls=[
+                _Call("search_directives", evidence=[{"text": defs}]),
+                _Call("get_aircraft", evidence=[{"text": json.dumps(
+                    {"tail_number": "TS-IMC", "mods_embodied": [],
+                     "sbs_embodied": []})}])])
+        assert group_contradicted(answer)
