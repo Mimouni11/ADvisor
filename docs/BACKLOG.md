@@ -1005,6 +1005,7 @@ run in parallel with corpus collection while Phase 1 is blocked.
 | T-42b | Input rail reads the conversation: a follow-up is judged with the subject an earlier turn named | M | T-42 | **done** |
 | T-43b | Output rail reads the conversation: evidence from any turn counts, and two claims must be earned | M | T-43 | **done** |
 | T-45 | A deadline counted from a point the directive never states | S | T-43b | **done** |
+| T-46 | A group the aircraft's own record contradicts | S | T-43b | **done** |
 
 ---
 
@@ -2351,6 +2352,157 @@ honest about what was compared, but it is not evidence about which happened last
 
 **State:** 624 tests, plus 74 slow. 62 annotations, 0 problems.
 
+
+## Phase 9 — Interface
+
+| ID | Task | Size | Depends on | Status |
+|----|------|------|------------|--------|
+| T-90 | A browser interface: a conversation, the thinking inspectable, the evidence and the warnings shown with the answer | M | T-40, T-42b | **done** |
+
+Not in the design doc. Everything the system could do was reachable only from a
+terminal with three environment variables set, which makes it undemonstrable to
+anyone who is not already running it.
+
+---
+
+### T-90 findings — the interface
+
+**Split so that what the page claims is testable without a browser.** The
+presenter turns a finished run into what is shown and is a pure function of an
+``AgentAnswer``; the app is layout and plumbing. 31 tests check the claims, and
+the ones that matter assert that **a warning renders above the answer text** and
+that a refusal is not stamped "no document was retrieved" — the refusal came
+from the rail, and complaining about its evidence would put a warning under
+every correct refusal.
+
+**The thinking is the real sequence, not a spinner.** The agent already
+announces each tool call and model call through ``on_event``; ``ask`` blocks, so
+it runs on a thread and reports through a queue that the generator feeding the
+page drains. Opened, it shows what ran with each call's own timing, and the
+arguments — ``count_from='first_flight'`` has to be visible or the thinking
+cannot be used to find out why an answer was wrong. Collapsed it reads
+`gemini-3.1-flash-lite — 3 tool calls in 3.2s`, naming the model, because a
+transcript that mixes two and says so nowhere is not evidence of anything.
+
+**The answer does not stream**, and faking it was refused: the agent returns the
+text whole, and a demo that invents a typing effect over text it already has is
+lying about its own latency.
+
+**Warnings needed a change in the loop.** ``annotate`` only ever prepended them
+to the answer text, which is right for a terminal and wrong for a page — it
+would have shown them twice, once in red and once inside the prose. The answer
+now carries ``rail_warnings`` as data, and the presenter strips the prefixed
+copy, matched against the warnings the run raised rather than on ``!! `` alone.
+
+**A model switcher, because the provider is changed several times an hour.** The
+list is asked of Ollama rather than hardcoded, since a choice naming a model
+that was never pulled fails at the first question. All the agents share one
+checkpointer, so switching mid-conversation keeps the conversation. The first
+version listed only what Ollama answered with, so the local models vanished
+whenever the server was asleep — the configured model is now always offered and
+labelled `(local, Ollama not running)`, because an option that disappears is
+worse than one that says why it will not run yet.
+
+**``--gemini`` had been ignoring both of its own variables.** ``gemini_overrides``
+read ``os.environ`` *before* ``.env`` was loaded — its result is passed *into*
+``load_settings``, so it ran first. Any value set in the file rather than
+exported in the shell was invisible, so the flag silently used the default model
+and **no fallback at all**, which is why its first use timed out on the free
+tier rather than falling back as ordinary runs do. Found only because the page
+built its model list from the same function and came up short.
+
+---
+
+### T-46 findings — the group, and what the probe actually showed
+
+**Both models placed TS-IMC in Group 2 of AD 2025-0173. It is Group 4.** Group 2
+needs ATR mod 04511, or one of SB ATR72-26-1012, -1023, -1029; Group 3 needs mod
+07378; TS-IMC's record lists none. That the record means *none embodied* rather
+than *not recorded* was checked rather than assumed: the registry populates
+those fields for other aircraft — TS-IME carries mod 10052 and 6517, TS-IMG
+21780 and 21781.
+
+**It was called a capability limit, and that was wrong.** The claim made here
+first was that a 4B model cannot do this kind of multi-step cross-reference and
+no configuration fixes it. A probe refuted it. Run through the agent's path one
+difference at a time — raw ``ollama.chat``, then ``ChatOllama``, then the real
+4,372-character local prompt, then four bound tools — ``nemotron-3-nano:4b``
+answered **Group 4 correctly at every stage**. It failed only on the fifth, the
+real five-passage retrieved payload. LangChain was not at fault, the long prompt
+was not at fault, and binding tools was not at fault.
+
+**The mechanism is the directive's own sentence order.** The real passage reads
+
+> Group 2 aeroplanes are: ATR 72-212 and ATR 72-212A aeroplanes, **all MSN on
+> which ATR mod 04511 has been embodied in production, or** ATR SB
+> ATR72-26-1012, or SB ATR72-26-1023, or SB ATR72-26-1029 ...
+
+and the model quoted it as far as "all MSN". **The type comes first and the
+restricting condition comes last**, so stopping mid-sentence turns "these types
+*with this mod*" into "these types". The Applicability section compounds it,
+saying "ATR 72-212 and ATR 72-212A aeroplanes, all MSN" with no condition at
+all, legitimately — the wrong answer cited both fragments side by side, and the
+only thing distinguishing them is the clause that was dropped.
+
+The passage written by hand for the first probe happened to put the condition
+*before* the type, which is why stages 1 to 4 passed. That accident is what
+isolated the cause; it was not the payload's size. The hand-written passage was
+also wrong in detail — it had Group 2's and Group 3's conditions swapped — and
+was used as ground truth until the real section was read.
+
+**So the check compares the claim against the record.** 85 of 277 group
+definitions in this corpus name a mod or an SB; the registry says which the
+aircraft carries; a claim of a conditional group whose condition appears nowhere
+in that record is contradicted by the run's own evidence. The other 192 define
+groups by type or MSN range, and on those it stays silent rather than guessing.
+
+**It was wrong twice before it was right, and neither fault was found by its
+own tests.**
+
+*The tail number.* Built, verified against the real corpus, watched to catch
+Group 2 and stay quiet on Group 4 — and then it did not fire on the live run it
+was built for. ``nemotron-3-nano`` writes **TS‑IMC with U+2011**, a non-breaking
+hyphen, so ``TAIL_NUMBER`` matched nothing, no aircraft was named, and the check
+returned quietly. Not a wrong verdict: no verdict. ``claims_about_a_named_aircraft``,
+written earlier on this branch, had the same blind spot, so
+``aircraft_claim_without_registry`` would never have fired on a local answer
+either. **The rails were built and tested against Gemini, which emits ASCII
+hyphens; the models that emit typographic ones are the local ones, which are
+also the ones that get the group wrong** — both checks were blind in exactly the
+case they existed for. Third time this defect has bitten: it falsified
+``answer_excludes`` in Phase 6, survived into ``has_citation`` until
+``ascii_dashes``, and now silently disabled two checks. **Rule: any check that
+reads the model's own prose normalises first.** Checks reading tool output need
+not; tools emit ASCII.
+
+*The registry's shape.* The fleet stores mods as objects, not strings —
+``"mods_embodied": [{"mod_number": "10052", ...}]`` — and reading the list
+wholesale produced ``{MOD_NUMBER:10052``, which matches no directive's "mod
+10052". Every aircraft that **genuinely carries** a required mod would have been
+told its group was contradicted: a warning on a correct answer, the one failure
+this rail must not have. TS-IMC passed only because its list is empty. The tests
+missed it because they were written against a payload shape invented here rather
+than the one the registry uses.
+
+**Hence `scripts/verify_group_rail.py`, committed with the check.** One wrong
+answer firing proves the check runs, not that it is right. The sweep puts every
+aircraft against every group passage, works the truth out from the registry, and
+counts disagreement both ways: **2,760 claims, 580 condition-based, 0 false
+positives, 0 false negatives.** A false positive there is a warning on a correct
+answer; a false negative is the failure the check exists to prevent. It is the
+first thing to run if the registry schema or the group patterns change.
+
+**Which is the pattern worth carrying into the write-up.** Three deterministic
+checks have now been added to this rail — the unsupported basis, the group, the
+earlier claim checks — and in each case the first version verified a **tool had
+run** rather than that its **answer followed**. Validation catches malformed
+input, not wrong input, and the distance between those two is where every
+dangerous answer in this project has come from.
+
+**State:** 761 tests, plus 74 slow. 68 annotations in 8 types. The group rail
+swept over the whole fleet and corpus: 0 false positives, 0 false negatives.
+
+---
 
 ## Phase 8 — Defence of the design
 
